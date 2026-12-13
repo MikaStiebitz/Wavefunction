@@ -1,0 +1,558 @@
+/**
+ * Wavefunction audio engine.
+ *
+ * Every layer's formula is rendered (off-thread) into a loop buffer whose
+ * length is a whole number of bars. All loops start on the same downbeat, so
+ * layers stay locked together. Editing a formula hot-swaps the buffer at the
+ * current play position with a short crossfade.
+ *
+ *  layer source → layer gain → pan ─┐
+ *                                   ├→ deck input → EQ (3 band) → HP → LP → fader → x-fade ─┐
+ *                                                                                         ├→ master → comp → out
+ */
+import { compile } from "../math/parser";
+import type { Deck, DeckId, Layer, Project } from "../project";
+import { renderer } from "./renderer";
+
+export const SAMPLE_RATE = 48000;
+
+/* ------------------------------------------------------------------ */
+/* Wave bus: lets graphs and the 3D view subscribe to rendered buffers */
+/* ------------------------------------------------------------------ */
+
+type WaveListener = (data: Float32Array | null) => void;
+const waves = new Map<string, Float32Array>();
+const waveListeners = new Map<string, Set<WaveListener>>();
+
+export const waveBus = {
+  get(id: string) {
+    return waves.get(id) ?? null;
+  },
+  set(id: string, data: Float32Array | null) {
+    if (data) waves.set(id, data);
+    else waves.delete(id);
+    waveListeners.get(id)?.forEach((l) => l(data));
+    waveListeners.get("*")?.forEach((l) => l(data));
+  },
+  subscribe(id: string, l: WaveListener) {
+    let set = waveListeners.get(id);
+    if (!set) waveListeners.set(id, (set = new Set()));
+    set.add(l);
+    return () => set!.delete(l);
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Pure graph helpers (shared by realtime + offline export)           */
+/* ------------------------------------------------------------------ */
+
+interface DeckNodes {
+  input: GainNode;
+  low: BiquadFilterNode;
+  mid: BiquadFilterNode;
+  high: BiquadFilterNode;
+  hp: BiquadFilterNode;
+  lp: BiquadFilterNode;
+  fader: GainNode;
+  xfade: GainNode;
+  analyser?: AnalyserNode;
+}
+
+function createDeck(ctx: BaseAudioContext, out: AudioNode, withAnalyser: boolean): DeckNodes {
+  const input = ctx.createGain();
+  const low = ctx.createBiquadFilter();
+  low.type = "lowshelf";
+  low.frequency.value = 220;
+  const mid = ctx.createBiquadFilter();
+  mid.type = "peaking";
+  mid.frequency.value = 1200;
+  mid.Q.value = 0.8;
+  const high = ctx.createBiquadFilter();
+  high.type = "highshelf";
+  high.frequency.value = 4200;
+  const hp = ctx.createBiquadFilter();
+  hp.type = "highpass";
+  hp.frequency.value = 20;
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.value = 20000;
+  const fader = ctx.createGain();
+  const xfade = ctx.createGain();
+  input.connect(low).connect(mid).connect(high).connect(hp).connect(lp).connect(fader).connect(xfade).connect(out);
+  let analyser: AnalyserNode | undefined;
+  if (withAnalyser && "createAnalyser" in ctx) {
+    analyser = (ctx as AudioContext).createAnalyser();
+    analyser.fftSize = 1024;
+    fader.connect(analyser);
+  }
+  return { input, low, mid, high, hp, lp, fader, xfade, analyser };
+}
+
+const eqDb = (k: number) => (k < 0 ? k * 30 : k * 9);
+
+export function crossfadeGains(x: number) {
+  // "Dipless" curve: both decks are at full level in the middle.
+  return { A: Math.min(1, 2 * (1 - x)), B: Math.min(1, 2 * x) };
+}
+
+function applyDeck(nodes: DeckNodes, deck: Deck, xfade: number, ctx: BaseAudioContext, instant = false) {
+  const now = ctx.currentTime;
+  const set = (p: AudioParam, v: number) => (instant ? (p.value = v) : p.setTargetAtTime(v, now, 0.02));
+  set(nodes.low.gain, eqDb(deck.eq.low));
+  set(nodes.mid.gain, eqDb(deck.eq.mid));
+  set(nodes.high.gain, eqDb(deck.eq.high));
+  const f = deck.filter;
+  set(nodes.lp.frequency, f < 0 ? 20000 * Math.pow(180 / 20000, -f) : 20000);
+  set(nodes.hp.frequency, f > 0 ? 20 * Math.pow(7000 / 20, f) : 20);
+  const q = 0.7 + Math.abs(f) * 3.2;
+  set(nodes.lp.Q, f < 0 ? q : 0.7);
+  set(nodes.hp.Q, f > 0 ? q : 0.7);
+  set(nodes.fader.gain, deck.volume * deck.volume);
+  set(nodes.xfade.gain, xfade);
+}
+
+function layerGainValue(layer: Layer, anySolo: boolean) {
+  const audible = anySolo ? layer.solo && !layer.mute : !layer.mute;
+  return audible ? layer.volume * layer.volume : 0;
+}
+
+export function paramValues(layer: Layer): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, p] of Object.entries(layer.params)) out[k] = p.value;
+  return out;
+}
+
+export function barSamples(bpm: number, sr = SAMPLE_RATE) {
+  return Math.round((sr * 240) / bpm);
+}
+
+/* ------------------------------------------------------------------ */
+/* Realtime engine                                                     */
+/* ------------------------------------------------------------------ */
+
+interface LayerRuntime {
+  id: string;
+  deck: DeckId;
+  key: string | null;
+  pendingKey: string | null;
+  error: string | null;
+  data: Float32Array | null;
+  buffer: AudioBuffer | null;
+  gain: GainNode | null;
+  pan: StereoPannerNode | null;
+  src: AudioBufferSourceNode | null;
+  srcGain: GainNode | null;
+}
+
+type Listener = () => void;
+
+class Engine {
+  ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private comp: DynamicsCompressorNode | null = null;
+  analyser: AnalyserNode | null = null;
+  private recDest: MediaStreamAudioDestinationNode | null = null;
+  private recorder: MediaRecorder | null = null;
+  private decks: Partial<Record<DeckId, DeckNodes>> = {};
+  private layers = new Map<string, LayerRuntime>();
+  private project: Project | null = null;
+  private listeners = new Set<Listener>();
+  private audition: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+
+  playing = false;
+  recording = false;
+  private startTime = 0;
+  bpm = 124;
+
+  /* ---------- lifecycle ---------- */
+
+  private ensureContext() {
+    if (this.ctx) return this.ctx;
+    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctor({ sampleRate: SAMPLE_RATE, latencyHint: "interactive" });
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    this.comp = ctx.createDynamicsCompressor();
+    this.comp.threshold.value = -12;
+    this.comp.knee.value = 8;
+    this.comp.ratio.value = 4;
+    this.comp.attack.value = 0.004;
+    this.comp.release.value = 0.2;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -2;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.001;
+    limiter.release.value = 0.08;
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.analyser.smoothingTimeConstant = 0.78;
+    this.recDest = ctx.createMediaStreamDestination();
+    this.master.connect(this.comp).connect(limiter);
+    limiter.connect(this.analyser);
+    limiter.connect(ctx.destination);
+    limiter.connect(this.recDest);
+    (["A", "B"] as DeckId[]).forEach((id) => {
+      this.decks[id] = createDeck(ctx, this.master!, true);
+    });
+    // Build nodes for layers that were rendered before audio was unlocked.
+    if (this.project) this.sync(this.project);
+    return ctx;
+  }
+
+  subscribe(l: Listener) {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  }
+  private emit() {
+    this.listeners.forEach((l) => l());
+  }
+
+  /* ---------- project sync ---------- */
+
+  sync(project: Project) {
+    this.project = project;
+    const bpmChanged = project.bpm !== this.bpm;
+    if (bpmChanged && this.playing && this.ctx) {
+      // keep the musical position when the tempo changes
+      const beat = (this.ctx.currentTime - this.startTime) / (60 / this.bpm);
+      this.startTime = this.ctx.currentTime - beat * (60 / project.bpm);
+    }
+    this.bpm = project.bpm;
+    const ctx = this.ctx;
+    const xf = crossfadeGains(project.crossfader);
+
+    if (ctx && this.master) {
+      this.master.gain.setTargetAtTime(project.master * 0.9, ctx.currentTime, 0.02);
+      (["A", "B"] as DeckId[]).forEach((id) => applyDeck(this.decks[id]!, project.decks[id], xf[id], ctx));
+    }
+
+    const all = [...project.decks.A.layers, ...project.decks.B.layers];
+    const seen = new Set<string>();
+    const soloA = all.some((l) => l.solo);
+
+    (["A", "B"] as DeckId[]).forEach((deckId) => {
+      for (const layer of project.decks[deckId].layers) {
+        seen.add(layer.id);
+        let rt = this.layers.get(layer.id);
+        if (!rt) {
+          rt = {
+            id: layer.id, deck: deckId, key: null, pendingKey: null, error: null,
+            data: null, buffer: null, gain: null, pan: null, src: null, srcGain: null,
+          };
+          this.layers.set(layer.id, rt);
+        }
+        if (ctx && !rt.gain) {
+          rt.gain = ctx.createGain();
+          rt.pan = ctx.createStereoPanner();
+          rt.gain.connect(rt.pan).connect(this.decks[deckId]!.input);
+          if (rt.data && !rt.buffer) {
+            rt.buffer = this.toBuffer(rt.data);
+            if (this.playing) this.swapSource(rt);
+          }
+        }
+        if (ctx && rt.gain && rt.pan) {
+          rt.gain.gain.setTargetAtTime(layerGainValue(layer, soloA), ctx.currentTime, 0.015);
+          rt.pan.pan.setTargetAtTime(layer.pan, ctx.currentTime, 0.02);
+        }
+        this.maybeRender(rt, layer, project.bpm);
+      }
+    });
+
+    for (const [id, rt] of this.layers) {
+      if (!seen.has(id)) this.disposeLayer(rt);
+    }
+  }
+
+  private maybeRender(rt: LayerRuntime, layer: Layer, bpm: number) {
+    const compiled = compile(layer.formula);
+    if (!compiled.ok) return; // keep playing the last good version
+    const params = paramValues(layer);
+    const length = layer.bars * barSamples(bpm);
+    const key = `${compiled.code}|${JSON.stringify(params)}|${length}|${bpm}`;
+    if (key === rt.key || key === rt.pendingKey) return;
+    rt.pendingKey = key;
+    renderer().request(rt.id, { code: compiled.code, params, bpm, sr: SAMPLE_RATE, length }, (res) => {
+      if (!this.layers.has(rt.id) || rt.pendingKey !== key) return;
+      rt.pendingKey = null;
+      if (res.error || !res.data) {
+        rt.error = res.error ?? "Render failed";
+        this.emit();
+        return;
+      }
+      rt.error = null;
+      rt.key = key;
+      rt.data = res.data;
+      waveBus.set(rt.id, res.data);
+      if (this.ctx) {
+        rt.buffer = this.toBuffer(res.data);
+        if (this.playing) this.swapSource(rt);
+      }
+    });
+  }
+
+  private toBuffer(data: Float32Array) {
+    const buf = this.ctx!.createBuffer(1, data.length, SAMPLE_RATE);
+    buf.copyToChannel(data as Float32Array<ArrayBuffer>, 0);
+    return buf;
+  }
+
+  private swapSource(rt: LayerRuntime, at?: number) {
+    const ctx = this.ctx;
+    if (!ctx || !rt.buffer || !rt.gain) return;
+    const when = at ?? ctx.currentTime + 0.012;
+    const src = ctx.createBufferSource();
+    src.buffer = rt.buffer;
+    src.loop = true;
+    const g = ctx.createGain();
+    src.connect(g).connect(rt.gain);
+    const loopDur = rt.buffer.length / SAMPLE_RATE;
+    const pos = when - this.startTime;
+    const offset = pos <= 0 ? 0 : pos % loopDur;
+    if (rt.src && rt.srcGain) {
+      g.gain.setValueAtTime(0, when);
+      g.gain.linearRampToValueAtTime(1, when + 0.012);
+      const old = rt.src;
+      const oldGain = rt.srcGain;
+      oldGain.gain.setValueAtTime(1, when);
+      oldGain.gain.linearRampToValueAtTime(0, when + 0.012);
+      old.stop(when + 0.03);
+      old.onended = () => {
+        old.disconnect();
+        oldGain.disconnect();
+      };
+    }
+    src.start(Math.max(when, this.startTime), offset);
+    rt.src = src;
+    rt.srcGain = g;
+  }
+
+  private disposeLayer(rt: LayerRuntime) {
+    renderer().cancel(rt.id);
+    try {
+      rt.src?.stop();
+    } catch {
+      /* already stopped */
+    }
+    rt.src?.disconnect();
+    rt.srcGain?.disconnect();
+    rt.gain?.disconnect();
+    rt.pan?.disconnect();
+    this.layers.delete(rt.id);
+    waveBus.set(rt.id, null);
+  }
+
+  layerError(id: string) {
+    return this.layers.get(id)?.error ?? null;
+  }
+
+  /* ---------- transport ---------- */
+
+  async play() {
+    const ctx = this.ensureContext();
+    await ctx.resume();
+    if (this.playing) return;
+    this.startTime = ctx.currentTime + 0.08;
+    this.playing = true;
+    for (const rt of this.layers.values()) {
+      if (rt.buffer && rt.gain) {
+        rt.src = null;
+        rt.srcGain = null;
+        this.swapSource(rt, this.startTime);
+      }
+    }
+    this.emit();
+  }
+
+  stop() {
+    if (!this.ctx || !this.playing) return;
+    const now = this.ctx.currentTime;
+    for (const rt of this.layers.values()) {
+      if (rt.src && rt.srcGain) {
+        rt.srcGain.gain.setTargetAtTime(0, now, 0.01);
+        rt.src.stop(now + 0.06);
+      }
+      rt.src = null;
+      rt.srcGain = null;
+    }
+    this.playing = false;
+    if (this.recording) this.stopRecording();
+    this.emit();
+  }
+
+  toggle() {
+    if (this.playing) this.stop();
+    else void this.play();
+  }
+
+  /** Current musical position in beats (latency compensated). */
+  beat() {
+    if (!this.ctx || !this.playing) return 0;
+    const lat = (this.ctx as AudioContext & { outputLatency?: number }).outputLatency ?? this.ctx.baseLatency ?? 0;
+    return Math.max(0, (this.ctx.currentTime - lat - this.startTime) / (60 / this.bpm));
+  }
+
+  /** 0..1 loudness of the master or one deck. */
+  level(deck?: DeckId) {
+    const a = deck ? this.decks[deck]?.analyser : this.analyser;
+    if (!a) return 0;
+    const buf = new Float32Array(a.fftSize);
+    a.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    return Math.min(1, Math.sqrt(sum / buf.length) * 2.2);
+  }
+
+  /* ---------- recording & export ---------- */
+
+  startRecording() {
+    const ctx = this.ensureContext();
+    if (!this.recDest || this.recording || typeof MediaRecorder === "undefined") return false;
+    const types = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"];
+    const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(this.recDest.stream, mimeType ? { mimeType } : undefined);
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    rec.onstop = () => {
+      const blob = new Blob(chunks, { type: rec.mimeType });
+      const ext = rec.mimeType.includes("mp4") ? "m4a" : "webm";
+      download(blob, `wavefunction-${stamp()}.${ext}`);
+    };
+    rec.start();
+    this.recorder = rec;
+    this.recording = true;
+    void ctx.resume();
+    if (!this.playing) void this.play();
+    this.emit();
+    return true;
+  }
+
+  stopRecording() {
+    this.recorder?.stop();
+    this.recorder = null;
+    this.recording = false;
+    this.emit();
+  }
+
+  /** Bounce the current mix (all decks, EQ, filter, crossfader) to a WAV file. */
+  async exportWav(project: Project, bars = 8) {
+    const len = bars * barSamples(project.bpm);
+    const ctx = new OfflineAudioContext(2, len, SAMPLE_RATE);
+    const master = ctx.createGain();
+    master.gain.value = project.master * 0.9;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -12;
+    comp.ratio.value = 4;
+    master.connect(comp).connect(ctx.destination);
+    const xf = crossfadeGains(project.crossfader);
+    const all = [...project.decks.A.layers, ...project.decks.B.layers];
+    const soloA = all.some((l) => l.solo);
+    for (const id of ["A", "B"] as DeckId[]) {
+      const deck = project.decks[id];
+      const nodes = createDeck(ctx, master, false);
+      applyDeck(nodes, deck, xf[id], ctx, true);
+      for (const layer of deck.layers) {
+        const data = this.layers.get(layer.id)?.data;
+        if (!data) continue;
+        const buf = ctx.createBuffer(1, data.length, SAMPLE_RATE);
+        buf.copyToChannel(data as Float32Array<ArrayBuffer>, 0);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const g = ctx.createGain();
+        g.gain.value = layerGainValue(layer, soloA);
+        const p = ctx.createStereoPanner();
+        p.pan.value = layer.pan;
+        src.connect(g).connect(p).connect(nodes.input);
+        src.start(0);
+      }
+    }
+    const rendered = await ctx.startRendering();
+    download(encodeWav(rendered), `wavefunction-${stamp()}.wav`);
+  }
+
+  /* ---------- audition (landing page) ---------- */
+
+  async auditionFormula(formula: string, bpm = 124, bars = 2): Promise<Float32Array | null> {
+    const compiled = compile(formula);
+    if (!compiled.ok) return null;
+    const ctx = this.ensureContext();
+    await ctx.resume();
+    const length = bars * barSamples(bpm);
+    const data = await new Promise<Float32Array | null>((resolve) =>
+      renderer().request("__audition", { code: compiled.code, params: {}, bpm, sr: SAMPLE_RATE, length }, (r) =>
+        resolve(r.data ?? null),
+      ),
+    );
+    if (!data) return null;
+    this.stopAudition();
+    const src = ctx.createBufferSource();
+    src.buffer = this.toBuffer(data);
+    src.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.7;
+    src.connect(gain).connect(this.master!);
+    src.start();
+    this.audition = { src, gain };
+    this.auditionStart = ctx.currentTime;
+    return data;
+  }
+  auditionStart = 0;
+
+  stopAudition() {
+    if (!this.audition || !this.ctx) return;
+    const { src, gain } = this.audition;
+    gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+    src.stop(this.ctx.currentTime + 0.1);
+    this.audition = null;
+  }
+}
+
+function stamp() {
+  const d = new Date();
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function encodeWav(buf: AudioBuffer): Blob {
+  const ch = buf.numberOfChannels;
+  const len = buf.length;
+  const bytes = 44 + len * ch * 2;
+  const view = new DataView(new ArrayBuffer(bytes));
+  const w = (o: number, s: string) => [...s].forEach((c, i) => view.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF");
+  view.setUint32(4, bytes - 8, true);
+  w(8, "WAVE");
+  w(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, ch, true);
+  view.setUint32(24, buf.sampleRate, true);
+  view.setUint32(28, buf.sampleRate * ch * 2, true);
+  view.setUint16(32, ch * 2, true);
+  view.setUint16(34, 16, true);
+  w(36, "data");
+  view.setUint32(40, len * ch * 2, true);
+  const chans = Array.from({ length: ch }, (_, i) => buf.getChannelData(i));
+  let o = 44;
+  for (let i = 0; i < len; i++) {
+    for (let c = 0; c < ch; c++) {
+      const s = Math.max(-1, Math.min(1, chans[c][i]));
+      view.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      o += 2;
+    }
+  }
+  return new Blob([view], { type: "audio/wav" });
+}
+
+export const engine = new Engine();

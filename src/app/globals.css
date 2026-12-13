@@ -1,0 +1,222 @@
+@import "tailwindcss";
+
+/*
+ * Wavefunction — "4 a.m. warehouse, cold strobe through fog, phosphor traces."
+ * Near-black hardware surfaces, one cobalt signal colour for state, a hot
+ * vermilion reserved for recording/danger, and per-layer trace colours.
+ */
+:root {
+  --bg: oklch(0.1 0 0);
+  --bg-2: oklch(0.125 0.005 240);
+  --panel: oklch(0.15 0.007 240);
+  --panel-hi: oklch(0.19 0.009 240);
+  --panel-press: oklch(0.23 0.011 240);
+  --line: oklch(0.28 0.012 240);
+  --line-soft: oklch(0.22 0.009 240);
+  --ink: oklch(0.96 0.004 240);
+  --ink-2: oklch(0.8 0.01 240);
+  --ink-3: oklch(0.68 0.012 240);
+  --signal: oklch(0.8 0.12 228);
+  --signal-dim: oklch(0.8 0.12 228 / 0.16);
+  --signal-fill: oklch(0.55 0.14 236);
+  --signal-fill-hi: oklch(0.6 0.15 236);
+  --hot: oklch(0.68 0.2 28);
+  --hot-dim: oklch(0.68 0.2 28 / 0.18);
+
+  --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 140ms;
+  --dur: 220ms;
+
+  --z-sticky: 10;
+  --z-popover: 30;
+  --z-modal: 40;
+  --z-toast: 50;
+  --z-tooltip: 60;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-2: var(--bg-2);
+  --color-panel: var(--panel);
+  --color-panel-hi: var(--panel-hi);
+  --color-panel-press: var(--panel-press);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-signal: var(--signal);
+  --color-signal-dim: var(--signal-dim);
+  --color-signal-fill: var(--signal-fill);
+  --color-signal-fill-hi: var(--signal-fill-hi);
+  --color-hot: var(--hot);
+  --color-hot-dim: var(--hot-dim);
+  --font-sans: var(--font-hanken), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-martian), ui-monospace, "SF Mono", monospace;
+  --ease-out: var(--ease-out);
+  --ease-expo: var(--ease-expo);
+}
+
+html {
+  color-scheme: dark;
+  background: var(--bg);
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+p {
+  text-wrap: pretty;
+}
+
+::selection {
+  background: var(--signal-fill);
+  color: white;
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-variation-settings: "wdth" 87.5;
+}
+
+/* thin, quiet scrollbars for horizontal formula overflow */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+/* ---------- KaTeX on dark hardware ---------- */
+.katex {
+  font-size: 1.12em;
+  color: var(--ink);
+}
+.katex-display {
+  margin: 0;
+}
+.tex-glow .katex {
+  text-shadow: 0 0 18px oklch(0.8 0.12 228 / 0.25);
+}
+
+/* ---------- range inputs (faders) ---------- */
+.fader {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  width: 100%;
+  height: 28px;
+  cursor: pointer;
+  touch-action: none;
+  --fill: var(--signal);
+  --pct: 50%;
+}
+.fader::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--fill) 0 var(--pct), var(--line) var(--pct) 100%);
+}
+.fader::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+}
+.fader::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fill);
+}
+.fader::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 22px;
+  margin-top: -9px;
+  border-radius: 4px;
+  background: oklch(0.92 0.005 240);
+  box-shadow:
+    inset 0 -2px 0 oklch(0.7 0.01 240),
+    0 2px 6px oklch(0 0 0 / 0.5);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.fader::-moz-range-thumb {
+  width: 14px;
+  height: 22px;
+  border: 0;
+  border-radius: 4px;
+  background: oklch(0.92 0.005 240);
+  box-shadow: 0 2px 6px oklch(0 0 0 / 0.5);
+}
+.fader:active::-webkit-slider-thumb {
+  transform: scaleY(1.08);
+}
+.fader:focus-visible {
+  outline: none;
+}
+.fader:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+.fader:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+.fader-xl {
+  height: 40px;
+}
+.fader-xl::-webkit-slider-runnable-track {
+  height: 6px;
+  background: var(--line);
+}
+.fader-xl::-webkit-slider-thumb {
+  width: 34px;
+  height: 30px;
+  margin-top: -12px;
+  border-radius: 6px;
+}
+.fader-xl::-moz-range-thumb {
+  width: 34px;
+  height: 30px;
+}
+.fader-xl::-moz-range-progress {
+  background: var(--line);
+}
+
+/* ---------- native dialog ---------- */
+dialog::backdrop {
+  background: oklch(0.05 0 0 / 0.62);
+  backdrop-filter: blur(6px);
+}
+dialog[open] {
+  animation: dialog-in 260ms var(--ease-expo);
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
