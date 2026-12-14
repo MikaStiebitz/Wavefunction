@@ -101,15 +101,15 @@ export function TopBar({ onHelp, onSongs }: { onHelp: () => void; onSongs: () =>
           className={recording ? "!bg-hot-dim !text-hot" : ""}
         >
           <Circle size={12} fill="currentColor" className={recording ? "animate-pulse text-hot" : "text-hot"} />
-          <span className="hidden lg:inline">{recording ? "Stop rec" : "Record"}</span>
+          <span className="hidden xl:inline">{recording ? "Stop rec" : "Record"}</span>
         </Button>
         <Button size="sm" onClick={exportWav} disabled={exporting} title={mode === "song" ? "Export the whole song as WAV" : "Export 8 bars of the current mix as WAV"}>
           <Download size={15} />
-          <span className="hidden lg:inline">{exporting ? "Rendering…" : "WAV"}</span>
+          <span className="hidden xl:inline">{exporting ? "Rendering…" : "WAV"}</span>
         </Button>
         <Button size="sm" onClick={share} title="Copy a link to this set">
           <Link2 size={15} />
-          <span className="hidden lg:inline">Share</span>
+          <span className="hidden xl:inline">Share</span>
         </Button>
         <Button size="sm" onClick={onHelp} aria-label="Help and shortcuts" title="Help and shortcuts">
           <CircleHelp size={16} />
