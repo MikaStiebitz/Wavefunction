@@ -5,7 +5,10 @@
  *   npm run mcp            # stdio server
  *   claude mcp add wavefunction -- npm --prefix /path/to/wavefunction run -s mcp
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -13,7 +16,9 @@ import { z } from "zod";
 import { FUNCTIONS } from "../src/lib/math/helpers";
 import { compile, makeRenderer, VARIABLES } from "../src/lib/math/parser";
 import { encodeWav16, mutate, paramValues, renderSfx, SFX, SFX_GROUPS, sfxById, type SfxParam } from "../src/lib/sfx";
-import { dropLayers, projectFromSong, SONGS } from "../src/lib/songs";
+import { csharpFile, presetSound, tsModule, type GameSound } from "../src/lib/game";
+import { formulaToCSharp } from "../src/lib/math/csharp";
+import { mixSong, parseForm, projectFromSong, SONGS, songSeconds } from "../src/lib/songs";
 
 const OUT_DIR = process.env.WAVEFUNCTION_OUT ?? path.resolve(process.cwd(), "sfx-out");
 
@@ -104,50 +109,190 @@ server.registerTool(
 );
 
 server.registerTool(
-  "make_music_loop",
+  "make_music",
   {
-    title: "Make a music loop",
+    title: "Make music",
     description:
-      "Render a seamless music loop to WAV for game or app background music. Either pick one of Wavefunction's songs (techno, synthwave, chiptune, lo-fi, ambient…; omit both inputs to list them) or pass a single formula with a tempo.",
+      "Render music to WAV for a game, app, video or set: a whole arranged song (intro, build-ups, drops, breakdowns, outro), one section of it as a seamless loop, or a single formula. Call with no arguments to list the songs (club, game themes, battle music, background and ambient) with their sections.",
     inputSchema: {
       song: z.string().optional().describe("Song id from the list this tool returns when called without arguments"),
-      formula: z.string().optional().describe("A formula; beat, bar, step, tb and ts follow the tempo"),
-      bpm: z.number().min(40).max(220).optional(),
-      bars: z.number().int().min(1).max(32).optional().describe("Loop length in bars (default 4)"),
+      section: z
+        .string()
+        .optional()
+        .describe("Render only this section (e.g. drop2, theme1, b) as a loop. Omit for the whole song"),
+      formula: z.string().optional().describe("Instead of a song: a formula; beat, bar, step, tb and ts follow the tempo"),
+      bpm: z.number().min(40).max(220).optional().describe("Tempo for a formula (songs keep their own tempo)"),
+      bars: z.number().int().min(1).max(64).optional().describe("Length in bars for a formula or a section loop"),
       name: z.string().optional(),
       out_dir: z.string().optional(),
     },
   },
-  async ({ song, formula, bpm, bars = 4, name, out_dir }) => {
+  async ({ song, section, formula, bpm, bars, name, out_dir }) => {
     const sr = 44100;
     if (!song && !formula) {
-      return text(JSON.stringify(SONGS.map((s) => ({ id: s.id, name: s.name, genre: s.genre, bpm: s.bpm, description: s.blurb })), null, 2));
+      return text(
+        JSON.stringify(
+          SONGS.map((s) => ({
+            id: s.id,
+            name: s.name,
+            category: s.category,
+            genre: s.genre,
+            mood: s.mood,
+            bpm: s.bpm,
+            seconds: Math.round(songSeconds(s)),
+            sections: parseForm(s.form).map((x) => `${x.name} (${x.bars} bars)`),
+            description: s.blurb,
+          })),
+          null,
+          2,
+        ),
+      );
     }
     if (formula) {
       const c = compile(formula);
       if (!c.ok) return { ...text(`Formula error at line ${c.line}, column ${c.col}: ${c.message}`), isError: true };
       const tempo = bpm ?? 124;
-      const audio = new Float32Array(Math.round((sr * 240 * bars) / tempo));
+      const len = bars ?? 4;
+      const audio = new Float32Array(Math.round((sr * 240 * len) / tempo));
       makeRenderer(c.code)(audio, 0, sr, tempo, {});
       const file = await save(out_dir, name ?? "loop", normalize(audio), sr);
-      return text(JSON.stringify({ file, bpm: tempo, bars, seconds: audio.length / sr }, null, 2));
+      return text(JSON.stringify({ file, bpm: tempo, bars: len, seconds: audio.length / sr }, null, 2));
     }
     const s = SONGS.find((x) => x.id === song);
-    if (!s) return { ...text(`Unknown song "${song}". Call make_music_loop with no arguments to list them.`), isError: true };
+    if (!s) return { ...text(`Unknown song "${song}". Call make_music with no arguments to list them.`), isError: true };
     const project = projectFromSong(s);
-    const tempo = bpm ?? s.bpm;
-    const barLen = Math.round((sr * 240) / tempo);
-    const mixBuf = new Float32Array(barLen * bars);
-    for (const l of dropLayers(project)) {
-      const c = compile(l.formula);
-      if (!c.ok) continue;
-      const one = new Float32Array(barLen * l.bars);
-      makeRenderer(c.code)(one, 0, sr, tempo, Object.fromEntries(Object.entries(l.params).map(([k, v]) => [k, v.value])));
-      const g = l.volume * l.volume;
-      for (let i = 0; i < mixBuf.length; i++) mixBuf[i] += one[i % one.length] * g;
+    const sections = project.song!.sections!;
+    let from = 0;
+    let len = project.song!.bars;
+    if (section) {
+      const sec = sections.find((x) => x.name === section);
+      if (!sec) return { ...text(`"${s.id}" has no section "${section}". Sections: ${sections.map((x) => x.name).join(", ")}`), isError: true };
+      from = sec.start;
+      len = bars ?? sec.bars;
     }
-    const file = await save(out_dir, name ?? s.id, normalize(mixBuf), sr);
-    return text(JSON.stringify({ file, song: s.name, genre: s.genre, bpm: tempo, bars, seconds: mixBuf.length / sr }, null, 2));
+    const audio = mixSong(project, sr, from, len);
+    const file = await save(out_dir, name ?? (section ? `${s.id}-${section}` : s.id), normalize(audio), sr);
+    return text(
+      JSON.stringify(
+        { file, song: s.name, genre: s.genre, bpm: s.bpm, section: section ?? "whole song", bars: len, seconds: Math.round((audio.length / sr) * 10) / 10 },
+        null,
+        2,
+      ),
+    );
+  },
+);
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const RUNTIME = path.join(REPO, "packages", "wavefunction-audio");
+
+const soundInput = z.object({
+  name: z.string().describe("Name the game uses, e.g. coin, jump, bossTheme"),
+  preset: z
+    .string()
+    .optional()
+    .describe('An SFX preset id ("coin", "laser"…), "song:<id>" for a whole song or "song:<id>#<section>" for one part as a loop, e.g. "song:boss#phase2"'),
+  formula: z.string().optional().describe("Your own one-shot formula (t = seconds). Overrides the preset's formula"),
+  params: z.record(z.string(), z.number()).optional().describe("Parameter values for an effect"),
+  duration: z.number().min(0.01).max(10).optional().describe("Seconds, for effects"),
+});
+
+server.registerTool(
+  "add_sounds_to_game",
+  {
+    title: "Put sounds into a game, as math",
+    description: `Adds sound effects and music to a game project as formulas, not audio files. The game renders them at startup.
+- phaser / web: writes a sounds module plus the small wavefunction-audio runtime (vendored, no install needed). Phaser: addToPhaser(this, sounds) then this.sound.play("coin"). Other web engines: createSounds(sounds).play("coin").
+- unity: writes Assets/Wavefunction/WavefunctionSounds.cs. Use WavefunctionSounds.Coin (an AudioClip), e.g. audioSource.PlayOneShot(WavefunctionSounds.Coin).
+- godot: writes WavefunctionSounds.cs for Godot 4 .NET. Use WavefunctionSounds.CoinStream() as an AudioStream.
+Sounds are kept in wavefunction.sounds.json in the project, so calling this again adds to the set or replaces sounds by name. Design sounds first with make_sfx / make_music (they write WAVs to listen to), then pass the same preset, formula and params here.`,
+    inputSchema: {
+      engine: z.enum(["phaser", "web", "unity", "godot"]),
+      project_dir: z.string().describe("Absolute path to the game project"),
+      sounds: z.array(soundInput).min(1).max(64),
+      out_file: z.string().optional().describe("Where to write the generated file, relative to project_dir. Defaults: src/sounds.ts, Assets/Wavefunction/WavefunctionSounds.cs, WavefunctionSounds.cs"),
+      remove: z.array(z.string()).optional().describe("Names to take out of the set"),
+    },
+  },
+  async ({ engine, project_dir, sounds, out_file, remove }) => {
+    const root = path.resolve(project_dir);
+    if (!existsSync(root)) return { ...text(`${root} doesn't exist.`), isError: true };
+    const manifest = path.join(root, "wavefunction.sounds.json");
+    const bank: Record<string, GameSound> = existsSync(manifest) ? JSON.parse(await readFile(manifest, "utf8")) : {};
+    for (const r of remove ?? []) delete bank[r];
+    const csharp = engine === "unity" || engine === "godot";
+    for (const s of sounds) {
+      let def: GameSound;
+      try {
+        if (s.preset) def = presetSound(s.preset);
+        else if (s.formula) def = { kind: "sfx", formula: s.formula, params: {}, duration: s.duration ?? 1 };
+        else return { ...text(`${s.name}: give a preset or a formula.`), isError: true };
+      } catch (e) {
+        return { ...text(`${s.name}: ${(e as Error).message}`), isError: true };
+      }
+      if (def.kind === "sfx") {
+        if (s.formula) def.formula = s.formula;
+        def.params = { ...def.params, ...(s.params ?? {}) };
+        if (s.duration) def.duration = s.duration;
+      }
+      const formulas = def.kind === "sfx" ? [def.formula] : def.layers.map((l) => l.formula);
+      for (const f of formulas) {
+        const c = compile(f);
+        if (!c.ok) return { ...text(`${s.name}: line ${c.line}, column ${c.col}: ${c.message}`), isError: true };
+        if (csharp) {
+          try {
+            formulaToCSharp(f, s.name);
+          } catch (e) {
+            return { ...text(`${s.name}: ${(e as Error).message}`), isError: true };
+          }
+        }
+      }
+      bank[s.name] = def;
+    }
+    await writeFile(manifest, JSON.stringify(bank, null, 2) + "\n");
+    const written = [path.relative(root, manifest)];
+    const names = Object.keys(bank);
+    const pascal = (n: string) => formulaToCSharp("y = 0", n).method;
+
+    if (csharp) {
+      const target = path.join(root, out_file ?? (engine === "unity" ? "Assets/Wavefunction/WavefunctionSounds.cs" : "WavefunctionSounds.cs"));
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, csharpFile(bank));
+      written.push(path.relative(root, target));
+      const first = pascal(names[0]);
+      const usage =
+        engine === "unity"
+          ? `using Wavefunction;\n…\naudioSource.PlayOneShot(WavefunctionSounds.${first});\n// music: audioSource.clip = WavefunctionSounds.<Name>; audioSource.loop = true; audioSource.Play();\n// raw samples: WavefunctionSounds.Render${first}(44100)`
+          : `using Wavefunction;\n…\nplayer.Stream = WavefunctionSounds.${first}Stream();\nplayer.Play();`;
+      return text(`Wrote ${written.join(", ")}.\nSounds: ${names.map((n) => `${n} → ${pascal(n)}`).join(", ")}\n\nUse it:\n${usage}`);
+    }
+
+    // web engines: vendor the runtime next to the sounds module
+    if (!existsSync(path.join(RUNTIME, "dist", "index.js"))) execFileSync("node", ["build.mjs"], { cwd: RUNTIME, stdio: "ignore" });
+    const target = path.join(root, out_file ?? "src/sounds.ts");
+    const vendor = path.join(path.dirname(target), "vendor", "wavefunction-audio");
+    await mkdir(vendor, { recursive: true });
+    for (const f of ["index.js", "index.d.ts"]) await copyFile(path.join(RUNTIME, "dist", f), path.join(vendor, f));
+    const js = target.endsWith(".js");
+    const src = tsModule(bank, "./vendor/wavefunction-audio/index.js");
+    await writeFile(
+      target,
+      js
+        ? src
+            .replace(/^import type .*\n/m, "")
+            .replace(" satisfies SoundBank", "")
+            .replace(/\nexport type SoundName.*\n/, "\n")
+            .replace("export const sounds", '/** @type {import("./vendor/wavefunction-audio/index.js").SoundBank} */\nexport const sounds')
+        : src,
+    );
+    written.push(path.relative(root, target), path.relative(root, vendor) + "/");
+    const imp = `import { ${engine === "phaser" ? "addToPhaser" : "createSounds"} } from "./vendor/wavefunction-audio/index.js";\nimport { sounds } from "./${path.basename(target).replace(/\.ts$/, ".js")}";`;
+    const usage =
+      engine === "phaser"
+        ? `${imp}\n\n// in a scene's create():\naddToPhaser(this, sounds);\nthis.sound.play("${names[0]}");`
+        : `${imp}\n\nconst sfx = createSounds(sounds);\nsfx.play("${names[0]}");`;
+    return text(
+      `Wrote ${written.join(", ")}.\nSounds: ${names.join(", ")}\n\nUse it (adjust the import paths to where you use it):\n${usage}\n\nOnce wavefunction-audio is on npm you can import from "wavefunction-audio" instead of the vendored copy.`,
+    );
   },
 );
 
@@ -185,6 +330,7 @@ function normalize(a: Float32Array) {
   let peak = 0;
   for (const v of a) peak = Math.max(peak, Math.abs(v));
   if (peak > 0.95) for (let i = 0; i < a.length; i++) a[i] = Math.tanh(a[i] / peak) * 0.9;
+  else if (peak > 0 && peak < 0.6) for (let i = 0; i < a.length; i++) a[i] *= 0.85 / peak;
   return a;
 }
 

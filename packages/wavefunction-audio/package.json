@@ -1,0 +1,24 @@
+{
+  "name": "wavefunction-audio",
+  "version": "0.1.0",
+  "description": "Game sounds and music as math: render Wavefunction formulas at runtime instead of shipping audio files. WebAudio, Phaser, PixiJS, Three.js and any web engine.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": ["dist", "README.md", "unity"],
+  "sideEffects": false,
+  "keywords": ["audio", "sfx", "procedural-audio", "game-audio", "phaser", "webaudio", "unity", "godot", "synth", "math"],
+  "scripts": {
+    "build": "node build.mjs",
+    "prepublishOnly": "node build.mjs"
+  }
+}
