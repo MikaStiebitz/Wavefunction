@@ -42,11 +42,11 @@ You don't need to write math to use it. The **Sound Designer** gives you instrum
   <img src="docs/assets/songs.svg" alt="Four songs drawn as energy curves over their sections: Warehouse Pressure, Boss Battle, Pixel Quest and Tape Afternoon." width="100%">
 </p>
 
-31 complete pieces, written entirely as formulas, that build up, break down and come back: intros, builds, drops, breakdowns, boss phases, verses and outros. Up to 15 parts each, two to four minutes long.
+36 complete pieces, written entirely as formulas, that build up, break down and come back: intros, builds, drops, breakdowns, boss phases, verses and outros. Up to 15 parts each, two to four minutes long.
 
 | | |
 | --- | --- |
-| **Techno** | Hard techno at 150 BPM, peak-time, hypnotic, acid, warehouse and a peak-time rave: distorted kicks, rumble, 303 lines, dub chords into echo, sweeps and downlifters |
+| **Techno** | Berlin, Detroit, melodic, industrial and 90s acid in the style of the scenes' big names, plus hard techno at 150 BPM, peak-time, hypnotic, acid, warehouse and a peak-time rave: distorted kicks, rumble, 303 lines, dub chords into echo, vocals from the CC0 pack, fades, sweeps and downlifters |
 | **Club** | Trance, deep house, liquid drum & bass, synthwave, halftime, breakbeat |
 | **Game** | Overworld theme, boss battle, dungeon, racer, cozy village, space shooter, title screen |
 | **Lo-fi** | Seven slow, dusty tracks with seventh chords, electric piano, tape hiss and rain, plus a **generator** that writes a new one every time you press it |
@@ -149,7 +149,7 @@ WAV files go to `./sfx-out` unless you pass `out_dir` or set `WAVEFUNCTION_OUT`.
 | Techno kit | A 303-style acid line written as Fourier partials through a resonant filter, with accents and slides and cut/res/envmod knobs, a rumble, a hard kick, open hat, clap in a room, dub chord, hypnotic bleep, industrial hit, noise sweep and downlifter |
 | Song mode | A clip timeline per layer with a sections lane (click a section to jump), draw, move, Alt-drag to copy, resize, fade in and out. Sketch an arrangement from your decks, export the song as WAV |
 | Vocals | 17 vocal sounds (sung notes, chops, phrases, a crowd choir, shouts) from Freesound, all CC0: free for commercial use, no credit needed. They load as sampler layers you can play from the piano roll. Sources in [public/vocals/CREDITS.md](public/vocals/CREDITS.md) |
-| Songs | 31 arranged songs in five categories, a lo-fi generator, structure previews you can click into |
+| Songs | 36 arranged songs in five categories, a lo-fi generator, structure previews you can click into |
 | Your sounds | Drop audio files on a deck or record from the microphone. Samples are stored in IndexedDB and played with `smp(slot, t)` |
 | Hum it | Hum a melody; pitch detection turns it into notes in the piano roll |
 | Library | Search, categories, preview before adding, drag sounds onto decks or the timeline |

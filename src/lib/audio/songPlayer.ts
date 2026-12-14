@@ -5,8 +5,11 @@
  * jumped to. One preview plays at a time, across the app.
  */
 import { useSyncExternalStore } from "react";
+import { getHelpers } from "../math/helpers";
 import { mixSong, songProject, type SongPreset } from "../songs";
+import { vocalForSample } from "../vocals";
 import { engine } from "./engine";
+import { loadVocal } from "./samples";
 
 const SR = 22050;
 
@@ -30,9 +33,25 @@ function set(next: Partial<State>) {
   subs.forEach((f) => f());
 }
 
-function render(song: SongPreset): Promise<Float32Array> {
+/** Load the pack vocals a song uses onto its (high) slots, leaving the studio's samples alone. */
+async function loadSongVocals(song: SongPreset) {
+  const bank: Record<number, Float32Array> = {};
+  for (const r of songProject(song).samples ?? []) {
+    const v = vocalForSample(r.id);
+    if (!v) continue;
+    try {
+      bank[r.slot] = await loadVocal(v);
+    } catch {
+      /* offline: the vocal stays silent in the preview */
+    }
+  }
+  getHelpers().__addSamples(bank);
+}
+
+async function render(song: SongPreset): Promise<Float32Array> {
   const key = `${song.id}@${state.drums}`;
-  if (cached?.key === key) return Promise.resolve(cached.data);
+  if (cached?.key === key) return cached.data;
+  await loadSongVocals(song);
   // let the spinner paint before the main thread is busy for a moment
   return new Promise((resolve) =>
     setTimeout(() => {

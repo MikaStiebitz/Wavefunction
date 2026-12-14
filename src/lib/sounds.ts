@@ -374,3 +374,24 @@ export function bleep(note: number, pat: string, level = 0.22, decay = 30): stri
   const ch = pad16(pat);
   return `g = ${tup(ch.map((c) => (c === "X" ? 1 : c === "x" ? 0.6 : 0)))}\nf = mtof(${note})\ny = ${level}·g[step]·sin(2π·f·ts + 2.4·e^(-28ts)·sin(2π·1.5·f·ts))·e^(-${decay}·ts)·(1 - e^(-2000·ts))`;
 }
+
+/**
+ * Bell riff in 16ths: an FM bell (inharmonic 3.5 ratio) that rings over rests
+ * and fades out just before the next strike. pat: 16 or 32 note names or "."
+ * rests, e.g. "A4 . . E5 . . C5 . …". One bar per 16 tokens.
+ */
+export function bells(pat: string, level = 0.16, decay = 5, bright = 2.2): string {
+  const tok = pat.trim().split(/\s+/);
+  const start = tok.map((t) => t !== "." && t !== "-");
+  if (!start.some(Boolean)) return "y = 0";
+  const { age, next, from } = voice(start);
+  const pitch = tok.map((_, i) => midi(tok[from[i]]));
+  return [
+    `p = ${tup(pitch)}`,
+    `h = ${tup(age)}`,
+    `d = ${tup(next)}`,
+    "f = mtof(p[step])",
+    "u = ts + h[step]·15/bpm",
+    `y = ${level}·sin(2π·f·u + ${bright}·e^(-3u)·sin(2π·3.5·f·u))·e^(-${decay}u)·(1 - e^(-900u))·clamp((d[step]·15/bpm - ts)·150, 0, 1)`,
+  ].join("\n");
+}

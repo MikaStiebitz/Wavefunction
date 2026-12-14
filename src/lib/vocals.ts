@@ -8,6 +8,8 @@
  * share links that use one can fetch it again on any machine.
  */
 
+import type { DesignerConfig } from "./designer";
+
 export interface Vocal {
   id: string;
   name: string;
@@ -62,4 +64,27 @@ export function vocalForSample(sampleId: string) {
 
 export function vocalPeaks(v: Vocal): number[] {
   return [...v.peaks].map((c) => parseInt(c, 36) / 35);
+}
+
+/** Approximate length of each pack file in seconds (before trimming). */
+const FILE_SECONDS: Record<string, number> = {
+  "aha.mp3": 1.1, "big-hey.mp3": 2, "chant-high.mp3": 8.4, "chant-low.mp3": 13.1, "chop-a.mp3": 2.1, "chop-loop.mp3": 1.8,
+  "chop-phrase.mp3": 13, "crowd-uh.mp3": 7.9, "filtered-ah.mp3": 5.8, "hey-hey-yeah.mp3": 7.5, "soft-chops.mp3": 15.1,
+  "sung-scale.mp3": 18, "who.mp3": 5.2, "woop.mp3": 0.4,
+};
+
+/** Length of a vocal in seconds (its slice, or the whole file). */
+export function vocalSeconds(v: Vocal) {
+  return v.to !== undefined ? v.to - (v.from ?? 0) : (FILE_SECONDS[v.file] ?? 2);
+}
+
+/**
+ * Sampler settings that suit each kind of vocal: sung notes twice a bar,
+ * phrases once per loop, shots on the one.
+ */
+export function vocalSampler(v: Vocal): Partial<DesignerConfig> {
+  const at = (...idx: number[]) => Array.from({ length: 16 }, (_, i) => (idx.includes(i) ? 0 : null));
+  if (v.kind === "note") return { rate: 8, steps: at(0, 8), decay: 0.5, level: 0.7 };
+  if (v.kind === "phrase") return { rate: 4, steps: at(0), decay: 0.02, level: 0.7 };
+  return { rate: 16, steps: at(0), decay: 0.3, level: 0.75 };
 }

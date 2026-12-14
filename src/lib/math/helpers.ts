@@ -53,6 +53,7 @@ function smp(slot, t) {
 }
 function smplen(slot) { const d = SAMPLES[slot | 0]; return d ? d.length / SMP_SR : 0; }
 function __setSamples(bank) { SAMPLES.length = 0; for (const k in bank) SAMPLES[k] = bank[k]; }
+function __addSamples(bank) { for (const k in bank) SAMPLES[k] = bank[k]; }
 const HELPERS = {
   sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos,
   atan: Math.atan, atan2: Math.atan2, sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
@@ -60,7 +61,7 @@ const HELPERS = {
   sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round,
   min: Math.min, max: Math.max, pow: Math.pow, hypot: Math.hypot, sign: sgn,
   frac, mod, imod, sine, tri, saw, sqr, noise, snoise, clamp, mix, env, mtof,
-  byte, xor, drive, fold, crush, smp, smplen, __setSamples
+  byte, xor, drive, fold, crush, smp, smplen, __setSamples, __addSamples
 };
 `;
 
@@ -116,6 +117,8 @@ export const FUNCTIONS: Record<string, { min: number; max: number; doc: string }
 
 export type HelperTable = Record<string, (...args: number[]) => number> & {
   __setSamples: (bank: Record<number, Float32Array>) => void;
+  /** Adds slots without clearing the others (song previews put their vocals on high slots). */
+  __addSamples: (bank: Record<number, Float32Array>) => void;
 };
 
 let cached: HelperTable | null = null;

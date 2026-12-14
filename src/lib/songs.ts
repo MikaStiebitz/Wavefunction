@@ -6,18 +6,20 @@
  * Arrangement: each layer says where it plays, e.g. "intro:from8 drop build:last2".
  *   a token is a section name ("drop2") or a kind ("drop" = every drop)
  *   :firstN  :lastN  :fromN  :half (second half)  :alt (every other bar)  :end (last bar)
+ *   fades join with +, lengths in bars: "intro:fadein8", "outro:first8+fadeout4"
  *
  * Designer patterns are 16 characters:
  *   drums   x = hit, X = accent, . = rest
  *   melodic 0-9 a b c = semitones above the root, - = hold, . = rest
  */
-import { barsForRate, designerFormula, normalizeDesigner, type DesignerConfig, type Instrument } from "./designer";
+import { barsForRate, DRUM_CHARACTERS, designerFormula, normalizeDesigner, withCharacter, type DesignerConfig, type DrumCharacter, type Instrument } from "./designer";
+import { vocalById, vocalSampleId, vocalSampler, vocalSeconds } from "./vocals";
 import { layerShape, needsShape, shapeLoop } from "./audio/shape";
 import { compile, makeRenderer } from "./math/parser";
 import { presetById, syncParams } from "./presets";
 import { LOFI_SONGS, makeLofi } from "./lofi";
-import { acid303, acidKnobs, arp, bass, bleep, COZY, dusty, keys, rumble, softBass, DARK, DEEP, DRONE, EPIC, HERO, HOVER, melody, pad, POP, RISER, SAD, stab, VINYL, WIND, wobble } from "./sounds";
-import { clipActive, clipLevel, isDrumLayer, tuneRatio, uid, type Clip, type DeckId, type Layer, type Project, type SongSection } from "./project";
+import { acid303, acidKnobs, arp, bass, bells, bleep, COZY, dusty, keys, rumble, softBass, DARK, DEEP, DRONE, EPIC, HERO, HOVER, melody, pad, POP, RISER, SAD, stab, VINYL, WIND, wobble } from "./sounds";
+import { clipActive, clipLevel, isDrumLayer, tuneRatio, uid, type Clip, type DeckId, type Layer, type Project, type SampleRef, type SongSection } from "./project";
 
 export type SongCategory = "Techno" | "Club" | "Game" | "Lo-fi" | "Background";
 
@@ -37,6 +39,10 @@ export interface SongLayerDef {
   params?: Layer["params"];
   /** pitch and finishing: Echo, Space, Tone, Punch, Transpose */
   fx?: Pick<Layer, "tune" | "tone" | "punch" | "echo" | "echoTime" | "space">;
+  /** drum feel for designer drums (see DRUM_CHARACTERS); its tone/punch apply unless fx sets them */
+  feel?: DrumCharacter;
+  /** a vocal from the CC0 pack (vocals.ts id), played by a sampler; pat and cfg still apply */
+  vocal?: string;
 }
 
 export interface SongPreset {
@@ -72,10 +78,16 @@ export function parseForm(form: string): SongSection[] {
 function clipsFor(on: string, sections: SongSection[]): Clip[] {
   const clips: Clip[] = [];
   for (const tok of on.trim().split(/\s+/).filter(Boolean)) {
-    const [name, mode = ""] = tok.split(":");
+    const [name, mods = ""] = tok.split(":");
+    const parts = mods.split("+").filter(Boolean);
+    const fadeBars = (kind: string) => Number(parts.find((p) => p.startsWith(kind))?.slice(kind.length)) || 0;
+    const fadeIn = fadeBars("fadein");
+    const fadeOut = fadeBars("fadeout");
+    const mode = parts.find((p) => !p.startsWith("fade")) ?? "";
     const hits = sections.filter((s) => s.name === name || s.kind === name);
     if (!hits.length) throw new Error(`No section "${name}"`);
     for (const s of hits) {
+      const from = clips.length;
       const n = Number(mode.replace(/\D/g, "")) || 0;
       if (!mode) clips.push({ start: s.start, len: s.bars });
       else if (mode.startsWith("first")) clips.push({ start: s.start, len: Math.min(n, s.bars) });
@@ -85,15 +97,25 @@ function clipsFor(on: string, sections: SongSection[]): Clip[] {
       else if (mode === "end") clips.push({ start: s.start + s.bars - 1, len: 1 });
       else if (mode === "alt") for (let i = 0; i < s.bars; i += 2) clips.push({ start: s.start + i, len: 1 });
       else throw new Error(`Bad mode "${mode}"`);
+      // fades in beats, on the first and last clip this token made in the section
+      const made = clips.slice(from);
+      if (fadeIn && made.length) made[0].fadeIn = Math.min(fadeIn, made[0].len) * 4;
+      if (fadeOut && made.length) made[made.length - 1].fadeOut = Math.min(fadeOut, made[made.length - 1].len) * 4;
     }
   }
-  // merge overlaps so the timeline stays clean
+  // merge overlaps so the timeline stays clean; a merged clip keeps the outer fades
   clips.sort((a, b) => a.start - b.start);
   const out: Clip[] = [];
   for (const c of clips) {
     const last = out[out.length - 1];
-    if (last && c.start <= last.start + last.len) last.len = Math.max(last.len, c.start + c.len - last.start);
-    else out.push({ ...c });
+    if (last && c.start <= last.start + last.len) {
+      const end = Math.max(last.start + last.len, c.start + c.len);
+      if (c.start + c.len >= last.start + last.len) {
+        if (c.fadeOut) last.fadeOut = c.fadeOut;
+        else delete last.fadeOut;
+      }
+      last.len = end - last.start;
+    } else out.push({ ...c });
   }
   return out;
 }
@@ -138,14 +160,35 @@ function parsePattern(pat: string, melodic: boolean) {
   return { steps, vel, len };
 }
 
-function layerFromDef(def: SongLayerDef, hue: number): Layer {
+/** Song vocals sit on high sample slots so a preview never collides with the studio's own samples. */
+const VOCAL_SLOT = 101;
+
+function layerFromDef(def: SongLayerDef, hue: number, slots: Map<string, number>): Layer {
   let formula: string;
   let params: Layer["params"] = {};
   let bars: 1 | 2 | 4 = def.bars ?? 1;
   let designer: DesignerConfig | null = null;
   let volume = def.volume ?? 0.8;
-  if (def.inst) {
+  let finish: Pick<Layer, "tone" | "punch"> = {};
+  if (def.vocal) {
+    const v = vocalById(def.vocal);
+    if (!v) throw new Error(`No vocal "${def.vocal}"`);
+    designer = normalizeDesigner({
+      instrument: "sampler",
+      ...vocalSampler(v),
+      sample: slots.get(def.vocal),
+      ...def.cfg,
+      ...(def.pat ? parsePattern(def.pat, true) : {}),
+    });
+    formula = designerFormula(designer);
+    bars = barsForRate(designer.rate);
+    params = syncParams(formula, {});
+  } else if (def.inst) {
     designer = normalizeDesigner({ instrument: def.inst, ...def.cfg, ...(def.pat ? parsePattern(def.pat, MELODIC.includes(def.inst)) : {}) });
+    if (def.feel) {
+      designer = withCharacter(designer, def.feel);
+      finish = DRUM_CHARACTERS.find((c) => c.id === def.feel)!.finish;
+    }
     formula = designerFormula(designer);
     bars = barsForRate(designer.rate);
     params = syncParams(formula, {});
@@ -161,7 +204,7 @@ function layerFromDef(def: SongLayerDef, hue: number): Layer {
     params = syncParams(formula, {}, def.params);
     bars = def.bars ?? 4;
   }
-  const fx = { ...(def.preset ? presetById(def.preset).fx : undefined), ...def.fx };
+  const fx = { ...finish, ...(def.preset ? presetById(def.preset).fx : undefined), ...def.fx };
   return { id: uid(), name: def.name, hue, formula, params, bars, volume, pan: 0, mute: false, solo: false, designer, ...fx };
 }
 
@@ -173,13 +216,22 @@ export function projectFromSong(s: SongPreset): Project {
     B: { id: "B", volume: 0.85, eq: { low: 0, mid: 0, high: 0 }, filter: 0, layers: [] },
   };
   const clips: Record<string, Clip[]> = {};
+  const samples: SampleRef[] = [];
+  const slots = new Map<string, number>();
+  for (const def of s.layers) {
+    const v = def.vocal ? vocalById(def.vocal) : null;
+    if (!v || slots.has(v.id)) continue;
+    const slot = VOCAL_SLOT + slots.size;
+    slots.set(v.id, slot);
+    samples.push({ id: vocalSampleId(v), slot, name: v.name, duration: vocalSeconds(v) });
+  }
   s.layers.forEach((def, i) => {
-    const layer = layerFromDef(def, i % 10);
+    const layer = layerFromDef(def, i % 10, slots);
     decks[def.deck].layers.push(layer);
     clips[layer.id] = clipsFor(def.on, sections);
   });
   const drums = s.category === "Lo-fi" || s.category === "Background" ? 0.8 : 1;
-  return { version: 1, name: s.name, bpm: s.bpm, crossfader: 0.5, master: 0.85, drums, decks, samples: [], mode: "song", song: { bars: total, clips, sections } };
+  return { version: 1, name: s.name, bpm: s.bpm, crossfader: 0.5, master: 0.85, drums, decks, samples, mode: "song", song: { bars: total, clips, sections } };
 }
 
 const cache = new Map<string, Project>();
@@ -286,6 +338,10 @@ const downlifter = (deck: DeckId, on: string): SongLayerDef => ({ name: "Downlif
 const AMIN = { c: [0, 0, 0, 0], q: [3, 3, 3, 3] };
 const ACID_A = "A1 . A1! A2~ . C2 A1 G1~ A1 . E2! . A1 - C2~ D2";
 const ACID_B = "A1 A1 . A2! . A1 C2~ . A1! . G1 A1 . E2~ D2 C2";
+const ACID_C = "A2! A2 . A2~ C3! . A2 . E3 . A2! D3~ . A2 C3 .";
+const ACID_D = "E2 . E2! G2~ . E2 . A2! . E2 D2~ . E2 . G2 B2~";
+const BELL_RIFF = "A4 . . E5 . . A4 . C5 . . A4 . . G4 . A4 . . E5 . . A4 . D5 . . C5 . A4 . .";
+const MELODIC_LEAD = "E5 - - - C5 - A4 - B4 - - - G4 - D5 - C5 - - - A4 - F4 - G#4 - - - B4 - E5 -";
 
 export const SONGS: SongPreset[] = [
   /* ---------------------------- Techno ---------------------------- */
@@ -307,10 +363,150 @@ export const SONGS: SongPreset[] = [
       { name: "Industrial hit", deck: "A", on: "drop break:half", preset: "industrial" },
       roll("A", "build:last2 build2:last4"),
       crash("A", "drop:first4"),
-      impact("A", "drop:first4"),
       { name: "Alarm stab", deck: "B", on: "drop break:first4", formula: stab(DARK, 60, "x..x..x...x..x..", "sqr", 0.08, 11), fx: { echo: 0.35, echoTime: 3, tone: -0.15 } },
       { name: "Hoover", deck: "B", on: "drop2", formula: arp(DARK, 57, "0.0.3.0.5.0.3.0.", "saw", 0.1, 6), fx: { space: 0.35, punch: 0.3 } },
       { name: "Dark pad", deck: "B", on: "break build2", formula: pad(DARK, 45, "saw", 0.07), volume: 0.75, fx: { space: 0.6 } },
+      sweep("B", "build:last4 build2:last4"),
+      downlifter("B", "break:first2"),
+      impact("B", "drop:first4"),
+    ],
+  },
+  {
+    id: "concrete-hall",
+    name: "Concrete Hall",
+    category: "Techno",
+    genre: "Berlin techno",
+    mood: ["dark", "hypnotic", "heavy"],
+    bpm: 130,
+    blurb: "In the style of Berlin's Berghain sound (Ben Klock, Marcel Dettmann): a deep kick on a rumble, dry percussion that stacks up bar by bar, a dub chord far off in the room and a low chant drifting in over the break.",
+    form: "intro:16 groove:16 peak1=peak:16 break:8 build:8 peak2=peak:16 outro:16",
+    layers: [
+      { name: "Kick", deck: "A", on: "intro groove peak build:first6 outro", inst: "kick", pat: K4, feel: "deep", cfg: { drive: 0.5 }, fx: { punch: 0.2 } },
+      { name: "Rumble", deck: "A", on: "intro:from8+fadein8 groove peak outro:first8+fadeout8", formula: rumble(31, 0.4, 2.6), bars: 1, volume: 0.8, fx: { tone: -0.25 } },
+      { name: "Hats", deck: "A", on: "intro:fadein16 groove peak build outro:fadeout16", inst: "hat", pat: "x.xxx.xxx.xxx.xx", feel: "tight", cfg: { level: 0.2 } },
+      { name: "Open hat", deck: "A", on: "groove:from8 peak", preset: "open-hat" },
+      { name: "Clap", deck: "A", on: "peak build:from4", inst: "clap", pat: CLAP24, feel: "hard", fx: { space: 0.45 } },
+      { name: "Rim", deck: "A", on: "groove peak", inst: "rim", pat: "...x..x...x....x", fx: { echo: 0.35, echoTime: 3, space: 0.2 } },
+      { name: "Ride", deck: "A", on: "peak2 outro:first8+fadeout8", preset: "ride", fx: { tune: -2 } },
+      crash("A", "peak:first4"),
+      { name: "Sub", deck: "B", on: "groove:from8 peak", formula: bass(AMIN, 33, "..x...x...x...x.", "sine", 0.4, 6), fx: { tone: -0.3 } },
+      { name: "Far chord", deck: "B", on: "groove:from8+fadein8 peak1 break peak2:half", preset: "dub-chord", fx: { tone: -0.55, echo: 0.6, echoTime: 3, space: 0.75 } },
+      { name: "Metal", deck: "B", on: "peak", preset: "industrial", fx: { space: 0.6, tone: 0.3, tune: -5 } },
+      { name: "Chant", deck: "B", on: "break:fadein4 build peak2:first8+fadeout4", vocal: "chant-low", volume: 0.7, fx: { space: 0.7, echo: 0.25, echoTime: 6, tune: -2, tone: -0.2 } },
+      { name: "Drone", deck: "B", on: "break:fadein4 build", formula: pad(DRONE, 33, "saw", 0.08, 3), volume: 0.7, fx: { tone: -0.4, space: 0.6 } },
+      sweep("B", "build:last4"),
+      downlifter("B", "break:first2"),
+      impact("B", "peak2:first4"),
+    ],
+  },
+  {
+    id: "bell-tower",
+    name: "Bell Tower",
+    category: "Techno",
+    genre: "Detroit techno",
+    mood: ["relentless", "futuristic", "driving"],
+    bpm: 136,
+    blurb: "In the style of Detroit techno like Jeff Mills: fast 909 hats that never stop, a ringing bell riff, tom grooves and a shout that echoes into the drop. The bells jump an octave in the last drop.",
+    form: "intro:8 groove:16 drop1=drop:16 break:8 build:8 drop2=drop:16 outro:8",
+    layers: [
+      { name: "Kick", deck: "A", on: "intro groove drop build:first6 outro", inst: "kick", pat: K4, feel: "punchy", cfg: { drive: 0.55 } },
+      { name: "909 hats", deck: "A", on: "intro:fadein8 groove drop build outro:fadeout8", inst: "hat", pat: HATS16, feel: "tight", cfg: { level: 0.2, swing: 0.04 } },
+      { name: "Open hat", deck: "A", on: "groove:from8 drop", preset: "open-hat" },
+      { name: "Clap", deck: "A", on: "drop build:from4", preset: "room-clap" },
+      { name: "Toms", deck: "A", on: "groove drop2", inst: "tom", pat: "x..x..x.....x.x.", cfg: { level: 0.5 }, fx: { space: 0.25 } },
+      { name: "Ride", deck: "A", on: "drop2", preset: "ride" },
+      roll("A", "build:last2"),
+      crash("A", "drop:first4"),
+      { name: "Bells", deck: "B", on: "groove:from8+fadein8 drop1 break build", formula: bells(BELL_RIFF), bars: 2, volume: 0.8, fx: { echo: 0.3, echoTime: 2, space: 0.35 } },
+      { name: "High bells", deck: "B", on: "drop2", formula: bells(BELL_RIFF, 0.13, 6), bars: 2, volume: 0.75, fx: { tune: 12, tone: 0.2, echo: 0.4, echoTime: 3, space: 0.3 } },
+      { name: "Stab", deck: "B", on: "drop", formula: stab(DARK, 57, "x.....x...x.....", "saw", 0.08, 18), fx: { punch: 0.3, tone: -0.1 } },
+      { name: "Bass", deck: "B", on: "groove:from8 drop outro:first4", formula: bass(DARK, 33, "x.x.x.x.x.x.x.x.", "saw", 0.36, 12), fx: { tone: -0.3 } },
+      { name: "Who!", deck: "B", on: "drop:first4", vocal: "who", cfg: { rate: 4 }, volume: 0.9, fx: { echo: 0.45, echoTime: 3, space: 0.4 } },
+      { name: "Pad", deck: "B", on: "break:fadein4 build", formula: pad(DARK, 45, "saw", 0.06, 2), volume: 0.7, fx: { space: 0.7 } },
+      sweep("B", "build:last4"),
+      downlifter("B", "break:first2"),
+    ],
+  },
+  {
+    id: "afterglow",
+    name: "Afterglow",
+    category: "Techno",
+    genre: "Melodic techno",
+    mood: ["emotional", "epic", "night"],
+    bpm: 123,
+    blurb: "In the style of melodic techno labels like Afterlife (Tale Of Us): an echoing arp over four minor chords, a sung voice, a choir that swells through the breakdown and a lead that only arrives at the end.",
+    form: CLUB,
+    layers: [
+      { name: "Kick", deck: "A", on: "intro build:first6 drop build2:first6 outro:first12+fadeout4", inst: "kick", pat: K4, feel: "deep" },
+      { name: "Rumble", deck: "A", on: "build:half drop outro:first8", formula: rumble(33, 0.3, 1.8), bars: 1, volume: 0.7, fx: { tone: -0.3 } },
+      { name: "Off hat", deck: "A", on: "intro:from8+fadein8 build drop build2 outro:first8", inst: "hat", pat: OFFHAT, cfg: { decay: 20, level: 0.3 } },
+      { name: "Shaker", deck: "A", on: "drop build2:half", inst: "hat", pat: HATS16, feel: "soft", cfg: { swing: 0.1, level: 0.16 } },
+      { name: "Clap", deck: "A", on: "drop", preset: "room-clap", fx: { space: 0.55 } },
+      { name: "Perc", deck: "A", on: "drop break:from8", inst: "perc", pat: "..x.....x..x....", feel: "soft", fx: { echo: 0.4, echoTime: 3, space: 0.3 } },
+      roll("A", "build:last2 build2:last2"),
+      crash("A", "drop:first4 break:first4"),
+      { name: "Arp", deck: "B", on: "intro:from8+fadein8 build drop break:from8 build2", formula: arp(SAD, 57, "035803580358t853", "saw", 0.1, 12), fx: { tone: -0.15, echo: 0.4, echoTime: 3, space: 0.45 } },
+      { name: "Lead", deck: "B", on: "drop2 outro:first8+fadeout8", formula: melody(MELODIC_LEAD, "saw", 0.11, 1.4), fx: { space: 0.6, echo: 0.3, echoTime: 3 } },
+      { name: "Bass", deck: "B", on: "build:half drop outro:first8", formula: bass(SAD, 33, ".xx..xx..xx..xx.", "saw", 0.36, 8), fx: { tone: -0.35 } },
+      { name: "Pad", deck: "B", on: "intro:fadein8 break:fadein8 build2 drop2 outro:fadeout16", formula: pad(SAD, 57, "saw", 0.06, 2.5), volume: 0.7, fx: { space: 0.8, tone: -0.2 } },
+      { name: "Voice", deck: "B", on: "drop1:from8 break", vocal: "ah-a", pat: "0.......7...5...", volume: 0.8, fx: { space: 0.7, echo: 0.35, echoTime: 6 } },
+      { name: "Choir", deck: "B", on: "break:fadein8 build2 drop2:first8+fadeout4", vocal: "crowd-uh", volume: 0.8, fx: { tune: 4, space: 0.6, tone: -0.2 } },
+      sweep("B", "build:last4 build2:last4"),
+      downlifter("B", "break:first2"),
+    ],
+  },
+  {
+    id: "iron-lung",
+    name: "Iron Lung",
+    category: "Techno",
+    genre: "Industrial techno",
+    mood: ["aggressive", "dark", "raw"],
+    bpm: 148,
+    blurb: "In the style of industrial hard techno like I Hate Models and Sara Landry: a distorted kick on a gritty rumble, metal hits in a huge room, a screaming acid line, crowd shouts and a chant over a short, dark break.",
+    form: "intro:16 build:8 drop1=drop:16 break:8 build2=build:8 drop2=drop:16 outro:8",
+    layers: [
+      { name: "Hard kick", deck: "A", on: "intro build:first6 drop build2:first4 outro", preset: "hard-kick" },
+      { name: "Rumble", deck: "A", on: "intro:from8+fadein8 build:first6 drop outro:first4", formula: rumble(29, 0.46, 3.5), bars: 1, volume: 0.8, fx: { tone: -0.15 } },
+      { name: "Clap", deck: "A", on: "build:from4 drop", inst: "clap", pat: CLAP24, feel: "hard", fx: { space: 0.5 } },
+      { name: "Hats", deck: "A", on: "drop build2:half", inst: "hat", pat: HATS16, feel: "tight", cfg: { level: 0.18 } },
+      { name: "Metal hit", deck: "A", on: "intro:from8 drop break:half", preset: "industrial", fx: { tune: -3, space: 0.7, tone: 0.2 } },
+      { name: "Open hat", deck: "A", on: "drop2 outro", preset: "open-hat" },
+      roll("A", "build:last2 build2:last4"),
+      crash("A", "drop:first4"),
+      { name: "Acid scream", deck: "B", on: "drop2 outro:first4+fadeout4", formula: acid303(ACID_C, "sqr", 0.26), params: acidKnobs(700, 0.85, 0.6), bars: 1, volume: 0.65, fx: { echo: 0.35, echoTime: 3, tone: 0.15 } },
+      { name: "Alarm", deck: "B", on: "drop1 break:first4+fadeout2", formula: stab(DARK, 60, "x..x..x...x..x..", "sqr", 0.07, 12), fx: { echo: 0.3, echoTime: 3, punch: 0.3 } },
+      { name: "Hey!", deck: "B", on: "drop", vocal: "big-hey", cfg: { rate: 8 }, volume: 0.9, fx: { space: 0.4, echo: 0.3, echoTime: 4 } },
+      { name: "Chant", deck: "B", on: "break:fadein4 build2", vocal: "chant-high", volume: 0.65, fx: { tune: -3, space: 0.7, echo: 0.3, echoTime: 6 } },
+      { name: "Pad", deck: "B", on: "break:fadein4 build2", formula: pad(DARK, 45, "saw", 0.07), volume: 0.7, fx: { space: 0.7, tone: -0.3 } },
+      sweep("B", "build:last4 build2:last4"),
+      downlifter("B", "break:first2"),
+      impact("B", "drop:first4"),
+    ],
+  },
+  {
+    id: "rubber-acid",
+    name: "Rubber Acid",
+    category: "Techno",
+    genre: "Acid techno",
+    mood: ["squelchy", "euphoric", "rolling"],
+    bpm: 134,
+    blurb: "In the style of 90s acid like Hardfloor: two 303 lines answering each other, the filter opening through every build, swung 909 hats and little vocal shots bouncing in the echo.",
+    form: CLUB,
+    layers: [
+      { name: "Kick", deck: "A", on: "intro build:first6 drop build2:first6 outro:first12", inst: "kick", pat: K4, feel: "punchy", cfg: { drive: 0.55 } },
+      { name: "Clap", deck: "A", on: "build:from4 drop build2", preset: "room-clap" },
+      { name: "Open hat", deck: "A", on: "intro:from8 build drop build2 outro:first8", preset: "open-hat" },
+      { name: "909 hats", deck: "A", on: "drop break:from8 build2", inst: "hat", pat: HATS16, feel: "tight", cfg: { level: 0.17, swing: 0.08 } },
+      { name: "Ride", deck: "A", on: "drop2", preset: "ride" },
+      { name: "Toms", deck: "A", on: "drop1 break:from12", inst: "tom", pat: "..x...x.....x...", cfg: { level: 0.45 } },
+      roll("A", "build:last2 build2:last2"),
+      crash("A", "drop:first4"),
+      { name: "Acid", deck: "B", on: "intro:from8+fadein8 drop outro:fadeout16", formula: acid303(ACID_A), params: acidKnobs(360, 0.75, 0.55), bars: 1, volume: 0.75, fx: { echo: 0.25, echoTime: 3 } },
+      { name: "Acid answer", deck: "B", on: "drop2 break:half", formula: acid303(ACID_D, "sqr", 0.24), params: acidKnobs(450, 0.7, 0.6), bars: 1, volume: 0.6, fx: { tune: 12, tone: 0.1, echo: 0.35, echoTime: 3, space: 0.2 } },
+      { name: "Acid build", deck: "B", on: "build build2", formula: acid303(ACID_A, "saw", 0.3, 3), params: acidKnobs(150, 0.85, 0.35), bars: 4, volume: 0.75, fx: { echo: 0.3, echoTime: 3 } },
+      { name: "Deep acid", deck: "B", on: "break:first8+fadein4", formula: acid303(ACID_B), params: acidKnobs(130, 0.9, 0.2), bars: 1, volume: 0.7, fx: { echo: 0.5, echoTime: 6, space: 0.5 } },
+      { name: "Aha", deck: "B", on: "drop2", vocal: "aha", pat: "....0.......0...", volume: 0.85, fx: { echo: 0.5, echoTime: 3, space: 0.3 } },
+      { name: "Woop", deck: "B", on: "drop1 build2", vocal: "woop", cfg: { rate: 8 }, pat: "..............0.", volume: 0.85, fx: { echo: 0.4, echoTime: 3 } },
       sweep("B", "build:last4 build2:last4"),
       downlifter("B", "break:first2"),
     ],
