@@ -11,10 +11,10 @@ import { DeckPanel } from "./Deck";
 import { Arrangement } from "./Arrangement";
 import { HelpDialog, LibraryDialog, Toast } from "./Dialogs";
 import { SongsDialog } from "./SongsDialog";
+import { Stage } from "./Stage";
 import { Editor } from "./Editor";
 import { MixerBar } from "./MixerBar";
 import { TopBar } from "./TopBar";
-import { Visualizer3D } from "./Visualizer3D";
 
 /** Save at once, so a second mount (React dev mode) restores the same set. */
 function persistNow() {
@@ -76,11 +76,12 @@ function useEngineBridge() {
 
     // 3. space bar = transport
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || e.repeat) return;
+      if ((e.code !== "Space" && e.code !== "KeyT") || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement;
       if (t.closest("input, textarea, select, [contenteditable], dialog[open]")) return;
       e.preventDefault();
-      engine.toggle();
+      if (e.code === "KeyT") document.querySelector<HTMLButtonElement>("[data-tap-tempo]")?.click();
+      else engine.toggle();
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -125,16 +126,7 @@ function StudioInner() {
             <DeckPanel id="A" />
           </div>
           <div className="order-1 flex min-h-0 flex-col gap-3 md:col-span-2 xl:order-2 xl:col-span-1">
-            <div className="viz-stage relative min-h-[320px] flex-1 md:min-h-[400px] xl:min-h-0 overflow-hidden rounded-2xl border border-line-soft bg-[radial-gradient(120%_90%_at_50%_10%,oklch(0.17_0.02_240),oklch(0.09_0_0)_70%)]">
-              <Visualizer3D />
-              <div className="pointer-events-none absolute left-4 top-3 flex items-baseline gap-2">
-                <span className="text-[13px] font-semibold text-ink">Formula space</span>
-                <span className="text-[12px] text-ink-3">each trace is one layer</span>
-              </div>
-              <p className="pointer-events-none absolute bottom-3 left-4 text-[12px] text-ink-3">
-                Drag to orbit · scroll to zoom · click a trace to edit it
-              </p>
-            </div>
+            <Stage />
             <MixerBar />
           </div>
           <div className="order-3 min-h-0">

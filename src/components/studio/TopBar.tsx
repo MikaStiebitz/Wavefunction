@@ -187,7 +187,39 @@ function BpmControl() {
       >
         +
       </button>
+      <TapTempo />
     </div>
+  );
+}
+
+/** Tap along to the beat; the tempo follows the average of the last taps. */
+function TapTempo() {
+  const setBpm = useStudio((s) => s.setBpm);
+  const taps = useRef<number[]>([]);
+  const [lit, setLit] = useState(false);
+  return (
+    <button
+      type="button"
+      title="Tap tempo: click (or press T) along with the beat"
+      aria-label="Tap tempo"
+      aria-keyshortcuts="T"
+      data-tap-tempo
+      className={`h-9 cursor-pointer border-l border-line-soft px-2 text-[11px] font-semibold tracking-wide transition-colors ${lit ? "text-signal" : "text-ink-3 hover:text-ink"}`}
+      onClick={() => {
+        const now = performance.now();
+        const prev = taps.current;
+        const list = prev.length && now - prev[prev.length - 1] > 2000 ? [now] : [...prev, now].slice(-6);
+        taps.current = list;
+        setLit(true);
+        setTimeout(() => setLit(false), 90);
+        if (list.length >= 3) {
+          const span = (list[list.length - 1] - list[0]) / (list.length - 1);
+          setBpm(60000 / span);
+        }
+      }}
+    >
+      TAP
+    </button>
   );
 }
 

@@ -141,6 +141,8 @@ WAV files go to `./sfx-out` unless you pass `out_dir` or set `WAVEFUNCTION_OUT`.
 | Area | What it does |
 | --- | --- |
 | Studio | Two decks with up to 8 layers each, mute/solo, volume, 3-band EQ with kill, bipolar HP/LP filter, crossfader with 4-bar glides, drum level, master compressor and limiter |
+| DJ console | The default centre view: two platters whose rings show every layer's waveform (spin one to sweep that deck's filter), a club-style mixer with High/Mid/Low/Filter knobs, channel faders and meters, and eight pads per deck to mute or solo layers. Switch to the channel rack or the 3D formula space any time |
+| Channel rack | Every step pattern of both decks in one grid, FL-style: paint steps, fill every 2/4/8 steps, shift, randomise, clear. Tap tempo (T) sits next to the BPM |
 | Sound Designer | 15 instruments (kick, snare, clap, hat, tom, rim, cymbal, perc, bass, 808, lead, pluck, chord, pad, sampler), a drum grid, a piano roll, velocity, swing and macro knobs. Drums come in six feels: punchy, soft, muted, deep, tight, dusty. Writes plain formula text |
 | Pitch & tone | Every layer can be transposed ±24 semitones with fine tune in cents, made darker or thinner, and given softer or harder hits. Transpose renders the same math with time and tempo scaled together, so the rhythm never moves |
 | Song mode | A clip timeline per layer with a sections lane (click a section to jump), draw, move, Alt-drag to copy, resize, fade in and out. Sketch an arrangement from your decks, export the song as WAV |
