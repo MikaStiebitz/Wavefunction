@@ -5,7 +5,7 @@
  * them can be rebuilt exactly.
  */
 import type { SongLayerDef, SongPreset } from "./songs";
-import { guitar, keys, LOFI_PROGS, melodyFrom, musicBox, pad, RAIN, TAPE, VINYL, bass, type Osc, type Prog } from "./sounds";
+import { dusty, guitar, keys, LOFI_PROGS, melodyFrom, musicBox, pad, RAIN, softBass, TAPE, VINYL, type Osc, type Prog } from "./sounds";
 
 function rng(seed: number) {
   let a = seed >>> 0 || 1;
@@ -59,39 +59,41 @@ function makeMelody(r: () => number, prog: Prog, base: number) {
       idx = pool.reduce((best, n, k) => (Math.abs(n - t) < Math.abs(pool[best] - t) ? k : best), 0);
       out.push(pool[idx]);
     } else if (i >= 28) out.push(i === 28 && r() < 0.5 ? pool[idx] : null);
-    else if (x < 0.42) out.push(null);
-    else if (x < 0.66 && out.length && out[out.length - 1] !== null) out.push("-");
+    else if (x < 0.5) out.push(null);
+    else if (x < 0.78 && out.length && out[out.length - 1] !== null) out.push("-");
     else {
-      idx = Math.max(0, Math.min(pool.length - 1, idx + (r() < 0.5 ? -1 : 1) * (r() < 0.75 ? 1 : 2)));
+      idx = Math.max(0, Math.min(pool.length - 1, idx + (r() < 0.5 ? -1 : 1) * (r() < 0.85 ? 1 : 2)));
       out.push(pool[idx]);
     }
   }
   return out;
 }
 
+const drum = (name: string, formula: string): SongLayerDef => ({ name, deck: "A", on: "", formula, bars: 1 });
+
 const KIT: Record<Exclude<LofiKit, "none">, SongLayerDef[]> = {
   boom: [
-    { name: "Dusty kick", deck: "A", on: "", inst: "kick", pat: "X......x..X.....", cfg: { decay: 9, drive: 0.15, level: 0.6, drop: 3 } },
-    { name: "Soft snare", deck: "A", on: "", inst: "snare", pat: "....X.......X...", cfg: { level: 0.26, decay: 11, noise: 0.7 } },
-    { name: "Lazy hat", deck: "A", on: "", inst: "hat", pat: "x.x.x.xxx.x.x.x.", cfg: { swing: 0.32, level: 0.1, decay: 26 } },
+    drum("Dusty kick", dusty("kick", "X......x..X.....", 0.55)),
+    drum("Soft snare", dusty("snare", "....X.......X...", 0.3)),
+    drum("Lazy hat", dusty("hat", "X.x.X.xxX.x.X.x.", 0.09, 0.3)),
   ],
   lazy: [
-    { name: "Dusty kick", deck: "A", on: "", inst: "kick", pat: "X.........X..x..", cfg: { decay: 10, drive: 0.1, level: 0.55, drop: 2.5 } },
-    { name: "Rim", deck: "A", on: "", inst: "rim", pat: "....x.......x...", cfg: { level: 0.2 } },
-    { name: "Shaker", deck: "A", on: "", inst: "hat", pat: "x.xxx.xxx.xxx.xx", cfg: { swing: 0.28, level: 0.07, decay: 30 } },
+    drum("Dusty kick", dusty("kick", "X.........X..x..", 0.5)),
+    drum("Rim", dusty("rim", "....X.......X...", 0.2)),
+    drum("Shaker", dusty("shaker", "X.xxX.xxX.xxX.xx", 0.08, 0.28)),
   ],
   brush: [
-    { name: "Soft kick", deck: "A", on: "", inst: "kick", pat: "X.......X.......", cfg: { decay: 11, level: 0.45, drop: 2 } },
-    { name: "Brush", deck: "A", on: "", inst: "snare", pat: "....x.......x..x", cfg: { level: 0.18, decay: 7, noise: 0.95 } },
-    { name: "Brush hat", deck: "A", on: "", inst: "hat", pat: "x.xxx.xxx.xxx.xx", cfg: { swing: 0.3, level: 0.06, decay: 18 } },
+    drum("Soft kick", dusty("kick", "X.......X.......", 0.45)),
+    drum("Brush", dusty("brush", "....X.......X..x", 0.32)),
+    drum("Brush hat", dusty("hat", "X.xxX.xxX.xxX.xx", 0.06, 0.3)),
   ],
 };
 
-const LEAD: Record<LofiLead, { w: Osc; level: number; decay: number; name: string }> = {
-  keys: { w: "fm", level: 0.09, decay: 1.4, name: "Keys melody" },
-  guitar: { w: "tri", level: 0.11, decay: 2.2, name: "Guitar melody" },
-  musicbox: { w: "sine", level: 0.1, decay: 3, name: "Bell melody" },
-  flute: { w: "sine", level: 0.1, decay: 0.7, name: "Flute" },
+const LEAD: Record<LofiLead, { w: Osc; level: number; decay: number; attack: number; name: string }> = {
+  keys: { w: "soft", level: 0.07, decay: 1.3, attack: 300, name: "Keys melody" },
+  guitar: { w: "soft", level: 0.08, decay: 2.6, attack: 600, name: "Guitar melody" },
+  musicbox: { w: "sine", level: 0.07, decay: 2.4, attack: 500, name: "Bell melody" },
+  flute: { w: "sine", level: 0.065, decay: 0.45, attack: 22, name: "Flute" },
 };
 
 export function makeLofi(o: LofiOptions): SongPreset {
@@ -117,12 +119,12 @@ export function makeLofi(o: LofiOptions): SongPreset {
   layers.push({ name: "Tape hiss", deck: "A", on: "intro a b a2 outro", formula: TAPE, bars: 1, volume: 0.6 });
   if (rain) layers.push({ name: "Rain", deck: "A", on: "intro b outro", formula: RAIN, bars: 4, volume: 0.75 });
 
-  layers.push({ name: "Electric piano", deck: "B", on: "intro a b a2 outro", formula: keys(prog, base, strum, 0.07, 1.8 + r() * 0.8) });
-  layers.push({ name: "Bass", deck: "B", on: "a b a2", formula: bass(prog, 36 + key - (key > 5 ? 12 : 0), pick(["x.....x...x.....", "x.......x..x....", "x.....x.x......."]), "sine", 0.42, 2.2, "t8", 1) });
-  layers.push({ name: L.name, deck: "B", on: "b a2", formula: melodyFrom(makeMelody(r, prog, base + 12), L.w, L.level, L.decay, 0.003) });
-  if (lead !== "guitar") layers.push({ name: "Guitar", deck: "B", on: "a2 outro:half", formula: guitar(prog, base + 12, pick(["0.3.5...7...5...", "..3...5...8.....", "0...5.3.....7..."]), 0.1) });
-  if (lead !== "musicbox") layers.push({ name: "Music box", deck: "B", on: "intro outro", formula: musicBox(prog, base + 24, pick(["0...5...8...5...", "8.......5...3...", "0.5.8.5........."]), 0.06) });
-  layers.push({ name: "Warm pad", deck: "B", on: "b", formula: pad(prog, base, "sine", 0.06, 0.8), volume: 0.65 });
+  layers.push({ name: "Electric piano", deck: "B", on: "intro a b a2 outro", formula: keys(prog, base, strum, 0.055, 1.3 + r() * 0.6) });
+  layers.push({ name: "Bass", deck: "B", on: "a b a2", formula: softBass(prog, 36 + key - (key > 5 ? 12 : 0), pick(["x.....x...x.....", "x.......x..x....", "x.....x.x......."]), 0.4) });
+  layers.push({ name: L.name, deck: "B", on: "b a2", formula: melodyFrom(makeMelody(r, prog, base + 12), L.w, L.level, L.decay, 0.002, L.attack) });
+  if (lead !== "guitar") layers.push({ name: "Guitar", deck: "B", on: "a2 outro:half", formula: guitar(prog, base + 12, pick(["0.3.5...7...5...", "..3...5...8.....", "0...5.3.....7..."]), 0.07) });
+  if (lead !== "musicbox") layers.push({ name: "Music box", deck: "B", on: "intro outro", formula: musicBox(prog, base + 24, pick(["0...5...8...5...", "8.......5...3...", "0.5.8.5........."]), 0.045) });
+  layers.push({ name: "Warm pad", deck: "B", on: "b", formula: pad(prog, base - 12, "sine", 0.05, 0.8), volume: 0.65 });
 
   const name = o.name ?? `${pick(ADJ)} ${pick(NOUN)}`;
   return {

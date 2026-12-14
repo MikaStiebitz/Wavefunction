@@ -15,7 +15,7 @@ import { barsForRate, designerFormula, normalizeDesigner, type DesignerConfig, t
 import { compile, makeRenderer } from "./math/parser";
 import { presetById, syncParams } from "./presets";
 import { LOFI_SONGS, makeLofi } from "./lofi";
-import { arp, bass, COZY, DARK, DEEP, DRONE, EPIC, HERO, HOVER, melody, pad, POP, RISER, SAD, stab, VINYL, WIND, wobble } from "./sounds";
+import { arp, bass, COZY, dusty, keys, softBass, DARK, DEEP, DRONE, EPIC, HERO, HOVER, melody, pad, POP, RISER, SAD, stab, VINYL, WIND, wobble } from "./sounds";
 import { clipActive, isDrumLayer, uid, type Clip, type DeckId, type Layer, type Project, type SongSection } from "./project";
 
 export type SongCategory = "Club" | "Game" | "Lo-fi" | "Background";
@@ -631,14 +631,14 @@ export const SONGS: SongPreset[] = [
     blurb: "Lazy swung drums, soft chords on a crackling tape and a melody that comes and goes. Made for studying.",
     form: "intro:8 a1=a:16 b:16 a2=a:16 outro:8",
     layers: [
-      { name: "Kick", deck: "A", on: "a b", inst: "kick", pat: "X......x..X.....", cfg: { decay: 9, drive: 0.2, level: 0.7 } },
-      { name: "Snare", deck: "A", on: "a b", inst: "snare", pat: "....X.......X...", cfg: { level: 0.3 } },
-      { name: "Lazy hat", deck: "A", on: "a b", inst: "hat", pat: "x.x.x.xxx.x.x.x.", cfg: { swing: 0.3, level: 0.14 } },
-      { name: "Vinyl", deck: "A", on: "intro a b outro", formula: VINYL, bars: 1, volume: 0.7 },
-      { name: "Soft chords", deck: "B", on: "intro a b outro", formula: pad(DEEP, 55, "tri", 0.09, 3), volume: 0.75 },
-      { name: "Bass", deck: "B", on: "a b", formula: bass(DEEP, 31, "x.....x...x.....", "sine", 0.45, 2.5, "t8", 1) },
-      { name: "Melody", deck: "B", on: "b", formula: melody("G5 - - - Eb5 - . . F5 - D5 - . . . . C5 - - - Bb4 - C5 - . . . . . . . .", "sine", 0.1, 1.2) },
-      { name: "Keys", deck: "B", on: "a2 outro:half", formula: arp(DEEP, 67, "....3...5...8...", "sine", 0.07, 5) },
+      { name: "Kick", deck: "A", on: "a b", formula: dusty("kick", "X......x..X.....", 0.55), bars: 1 },
+      { name: "Snare", deck: "A", on: "a b", formula: dusty("snare", "....X.......X...", 0.3), bars: 1 },
+      { name: "Lazy hat", deck: "A", on: "a b", formula: dusty("hat", "X.x.X.xxX.x.X.x.", 0.09, 0.3), bars: 1 },
+      { name: "Vinyl", deck: "A", on: "intro a b outro", formula: VINYL, bars: 1, volume: 0.8 },
+      { name: "Soft chords", deck: "B", on: "intro a b outro", formula: keys(DEEP, 55, "x.......x.....x.", 0.055, 1.4) },
+      { name: "Bass", deck: "B", on: "a b", formula: softBass(DEEP, 43, "x.....x...x.....", 0.4) },
+      { name: "Melody", deck: "B", on: "b", formula: melody("G5 - - - Eb5 - . . F5 - D5 - . . . . C5 - - - Bb4 - C5 - . . . . . . . .", "soft", 0.075, 1.2, 0.002) },
+      { name: "Keys", deck: "B", on: "a2 outro:half", formula: arp(DEEP, 67, "....3...5...8...", "sine", 0.05, 4, 6) },
     ],
   },
   {
