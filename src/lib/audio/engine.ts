@@ -11,7 +11,7 @@
  *                                                                                         ├→ master → comp → out
  */
 import { compile } from "../math/parser";
-import { clipLevel, isDrumLayer, tuneRatio, type Deck, type DeckId, type Layer, type Project, type Song } from "../project";
+import { clipLevel, isDrumLayer, sectionOf, tuneRatio, type Deck, type DeckId, type DeckSet, type Layer, type Project } from "../project";
 import { renderer } from "./renderer";
 import { sampleBank } from "./samples";
 import { layerShape, needsShape, shapeKey as finishKey, shapeLoop, type ShapeOptions } from "./shape";
@@ -131,16 +131,46 @@ export function barSamples(bpm: number, sr = SAMPLE_RATE) {
 /** Gate points per bar for song-mode fades (≈8 ms apart at 124 bpm). */
 const GATE_RES = 256;
 
-/**
- * Song-mode gate values from bar position `from` to `to` (inclusive ends).
- * Loop mode or no song: always 1.
- */
-function gateCurve(song: Song | null, layerId: string, from: number, to: number, points: number) {
+/** A layer's gate level at a (fractional) transport bar; null = always fully open. */
+type GateFn = ((bar: number) => number) | null;
+
+/** Gate values from bar position `from` to `to` (inclusive ends). */
+function gateCurve(fn: GateFn, from: number, to: number, points: number) {
   const out = new Float32Array(points);
-  for (let k = 0; k < points; k++) {
-    out[k] = song ? clipLevel(song, layerId, from + ((to - from) * k) / (points - 1)) : 1;
-  }
+  for (let k = 0; k < points; k++) out[k] = fn ? fn(from + ((to - from) * k) / (points - 1)) : 1;
   return out;
+}
+
+/**
+ * Where a deck's own song stands. From transport bar `at` on, the deck plays
+ * song bar `bar` and counts up from there; with `loop` it repeats the section
+ * it is in.
+ */
+interface DeckClock {
+  set: DeckSet | null;
+  at: number;
+  bar: number;
+  loop: boolean;
+}
+
+const mod = (v: number, n: number) => ((v % n) + n) % n;
+
+/** Song bar of a deck at transport bar g (fractional). */
+function deckBarAt(c: DeckClock, g: number) {
+  const set = c.set!;
+  const b = c.bar + (g - c.at);
+  if (c.loop) {
+    const sec = sectionOf(set, c.bar);
+    return sec.start + mod(b - sec.start, sec.bars);
+  }
+  return mod(b, set.bars);
+}
+
+function deckGate(c: DeckClock, layerId: string): GateFn {
+  const set = c.set;
+  if (!set || !set.clips[layerId]) return null; // layers added by hand just play
+  const song = { bars: set.bars, clips: set.clips };
+  return (g) => (g < c.at - 1e-6 ? 0 : clipLevel(song, layerId, deckBarAt(c, g)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -190,6 +220,10 @@ class Engine {
   private scheduler: ReturnType<typeof setInterval> | null = null;
   /** last song bar whose clip gates were scheduled */
   private scheduledBar = -1;
+  private clocks: Record<DeckId, DeckClock> = {
+    A: { set: null, at: 0, bar: 0, loop: false },
+    B: { set: null, at: 0, bar: 0, loop: false },
+  };
   private duckNode: GainNode | null = null;
 
   /* ---------- lifecycle ---------- */
@@ -306,7 +340,21 @@ class Engine {
     for (const [id, rt] of this.layers) {
       if (!seen.has(id)) this.disposeLayer(rt);
     }
+    for (const d of ["A", "B"] as DeckId[]) {
+      const set = project.decks[d].set ?? null;
+      const c = this.clocks[d];
+      if (set === c.set) continue;
+      // a new song on this deck starts from its first bar at the next bar line
+      const same = !!set && !!c.set && set.name === c.set.name && set.bars === c.set.bars;
+      c.set = set;
+      if (!same) {
+        c.at = this.playing ? this.scheduledBar + 1 : 0;
+        c.bar = 0;
+        c.loop = false;
+      }
+    }
     this.refreshSongGates();
+    this.emit();
   }
 
   private maybeRender(rt: LayerRuntime, layer: Layer, bpm: number) {
@@ -472,9 +520,62 @@ class Engine {
     return (this.beat() / 4) % song.bars;
   }
 
-  /** Song for gating, or null in loop mode (everything plays). */
-  private gateSong(): Song | null {
-    return this.songOn() ? this.project!.song! : null;
+  /** How a layer is gated: the song timeline, its deck's own song, or not at all. */
+  private gateFor(rt: LayerRuntime): GateFn {
+    if (this.songOn()) {
+      const song = this.project!.song!;
+      return (g) => clipLevel(song, rt.id, g);
+    }
+    return deckGate(this.clocks[rt.deck], rt.id);
+  }
+
+  /* ---------- decks playing their own songs (DJ mode) ---------- */
+
+  /** Transport bar where a deck change can still land cleanly. */
+  private nextFreeBar() {
+    return this.playing ? this.scheduledBar + 1 : 0;
+  }
+
+  /** Song bar a deck is at right now (UI), or null without a song on it. */
+  deckPosition(d: DeckId): number | null {
+    const c = this.clocks[d];
+    if (!c.set) return null;
+    if (!this.playing) return deckBarAt(c, c.at);
+    return deckBarAt(c, Math.max(c.at, this.beat() / 4));
+  }
+
+  /** Bar a cued jump lands on, while it is still waiting for its bar line. */
+  deckCue(d: DeckId): number | null {
+    const c = this.clocks[d];
+    if (!c.set || !this.playing) return null;
+    return this.beat() / 4 < c.at ? c.bar : null;
+  }
+
+  deckLooping(d: DeckId) {
+    return this.clocks[d].loop;
+  }
+
+  /** Jump a deck to a song bar at the next bar line (quantised, DJ-style). */
+  jumpDeck(d: DeckId, bar: number) {
+    const c = this.clocks[d];
+    if (!c.set) return;
+    c.at = this.nextFreeBar();
+    c.bar = mod(Math.floor(bar), c.set.bars);
+    this.refreshSongGates();
+    this.emit();
+  }
+
+  /** Repeat the section the deck is in (on), or carry on through the song (off). */
+  setDeckLoop(d: DeckId, on: boolean) {
+    const c = this.clocks[d];
+    if (!c.set || c.loop === on) return;
+    const at = this.nextFreeBar();
+    const bar = Math.floor(deckBarAt(c, at));
+    c.at = at;
+    c.bar = bar;
+    c.loop = on;
+    this.refreshSongGates();
+    this.emit();
   }
 
   /** Set every layer's song gate for "now", then let the scheduler take over. */
@@ -482,14 +583,15 @@ class Engine {
     const ctx = this.ctx;
     if (!ctx || !this.project) return;
     const t = at ?? ctx.currentTime;
-    const song = this.gateSong();
     const barDur = 240 / this.bpm;
+    const songOn = this.songOn();
     for (const rt of this.layers.values()) {
       if (!rt.song) continue;
+      const fn = this.gateFor(rt);
       const g = rt.song.gain;
       g.cancelScheduledValues(t);
-      if (!this.playing || !song) {
-        const v = song ? clipLevel(song, rt.id, this.pendingStartBar) : 1;
+      if (!this.playing || !fn) {
+        const v = fn ? fn(songOn ? this.pendingStartBar : this.clocks[rt.deck].at) : 1;
         g.setTargetAtTime(v, t, 0.008);
         rt.gate = v;
         continue;
@@ -500,7 +602,7 @@ class Engine {
       const from = t + 0.004;
       const dur = this.startTime + barEnd * barDur - 0.001 - from;
       const points = Math.max(2, Math.ceil(GATE_RES * (barEnd - pos)));
-      const curve = gateCurve(song, rt.id, pos, barEnd, points);
+      const curve = gateCurve(fn, pos, barEnd, points);
       try {
         if (dur > 0.005) g.setValueCurveAtTime(curve, from, dur);
         else g.setTargetAtTime(curve[points - 1], t, 0.004);
@@ -518,14 +620,13 @@ class Engine {
     if (!ctx || !this.playing || !this.project) return;
     const barDur = 240 / this.bpm;
     const horizon = ctx.currentTime + 0.3;
-    const song = this.gateSong();
     let next = this.scheduledBar + 1;
     while (this.startTime + next * barDur < horizon) {
       const when = this.startTime + next * barDur;
       if (when >= ctx.currentTime) {
         for (const rt of this.layers.values()) {
           if (!rt.song) continue;
-          const curve = gateCurve(song, rt.id, next, next + 1, GATE_RES + 1);
+          const curve = gateCurve(this.gateFor(rt), next, next + 1, GATE_RES + 1);
           // a bar that just holds the current level needs no automation
           if (curve.every((v) => Math.abs(v - rt.gate) < 1e-4)) continue;
           try {
@@ -566,6 +667,13 @@ class Engine {
       }
       rt.src = null;
       rt.srcGain = null;
+    }
+    // decks with a song carry on from where they were on the next play
+    const g = (now - this.startTime) / (240 / this.bpm);
+    for (const c of Object.values(this.clocks)) {
+      if (!c.set) continue;
+      c.bar = Math.floor(deckBarAt(c, Math.max(c.at, g)));
+      c.at = 0;
     }
     this.playing = false;
     if (this.scheduler) clearInterval(this.scheduler);
@@ -659,9 +767,14 @@ class Engine {
         src.loop = true;
         const g = ctx.createGain();
         const level = layerGainValue(layer, soloA, project.drums ?? 1);
-        if (song) {
-          const curve = gateCurve(song, layer.id, 0, song.bars, song.bars * GATE_RES + 1).map((v) => v * level);
-          g.gain.setValueCurveAtTime(curve, 0, song.bars * barDur - 0.001);
+        // a deck with its own song exports from where it stands now
+        const clock = this.clocks[id];
+        const fn: GateFn = song
+          ? (b) => clipLevel(song, layer.id, b)
+          : deckGate({ ...clock, at: 0, bar: Math.floor(this.deckPosition(id) ?? 0) }, layer.id);
+        if (fn) {
+          const curve = gateCurve(fn, 0, bars, bars * GATE_RES + 1).map((v) => v * level);
+          g.gain.setValueCurveAtTime(curve, 0, bars * barDur - 0.001);
         } else {
           g.gain.value = level;
         }

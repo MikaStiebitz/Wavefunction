@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
+import type { DeckId } from "@/lib/project";
 import { Segmented } from "../ui/primitives";
 import { ChannelRack } from "./ChannelRack";
 import { Console } from "./Console";
@@ -17,13 +18,13 @@ const VIEW_KEY = "wavefunction:stage-view";
 const VIEWS: StageView[] = ["console", "rack", "3d"];
 
 const TITLES: Record<StageView, [string, string]> = {
-  console: ["DJ console", "spin a platter to sweep its filter"],
+  console: ["DJ console", "load a song on each deck, then mix them"],
   rack: ["Channel rack", "click steps to program every pattern at once"],
   "3d": ["Formula space", "each trace is one layer"],
 };
 
 /** The big centre panel: DJ console (default), channel rack or the 3D view. */
-export function Stage() {
+export function Stage({ onLoad }: { onLoad: (deck: DeckId) => void }) {
   const [view, setView] = useState<StageView>(() => {
     try {
       const v = localStorage.getItem(VIEW_KEY) as StageView | null;
@@ -61,7 +62,7 @@ export function Stage() {
         />
       </div>
       <div className="relative min-h-0 flex-1">
-        {view === "console" && <Console />}
+        {view === "console" && <Console onLoad={onLoad} />}
         {view === "rack" && <ChannelRack />}
         {view === "3d" && (
           <>

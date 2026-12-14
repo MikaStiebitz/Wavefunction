@@ -43,6 +43,24 @@ export interface Deck {
   /** -1 = low-pass, 0 = open, 1 = high-pass */
   filter: number;
   layers: Layer[];
+  /** A whole song loaded onto this deck: its layers follow this arrangement on their own clock. */
+  set?: DeckSet | null;
+}
+
+/** A song on one deck, DJ-style: played through its sections independently of the other deck. */
+export interface DeckSet {
+  name: string;
+  bpm: number;
+  bars: number;
+  sections: SongSection[];
+  /** layer id → clips (fades included), like Song.clips */
+  clips: Record<string, Clip[]>;
+}
+
+/** The section that contains a song bar (or the whole song as one section). */
+export function sectionOf(set: Pick<DeckSet, "bars" | "sections">, bar: number): SongSection {
+  const b = ((Math.floor(bar) % set.bars) + set.bars) % set.bars;
+  return set.sections.find((s) => b >= s.start && b < s.start + s.bars) ?? { name: "all", kind: "all", start: 0, bars: set.bars };
 }
 
 /** A sound the user uploaded or recorded. The audio itself lives in IndexedDB. */

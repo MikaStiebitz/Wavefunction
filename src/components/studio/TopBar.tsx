@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleHelp, Circle, Disc3, Download, Gamepad2, Link2, Play, Square } from "lucide-react";
+import { CircleHelp, Circle, Disc3, Download, Gamepad2, Link2, Play, Save, Square } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { engine } from "@/lib/audio/engine";
@@ -10,7 +10,7 @@ import { encodeProject, useStudio } from "@/store/studio";
 import { Button, Segmented } from "../ui/primitives";
 import { Logo } from "../Logo";
 
-export function TopBar({ onHelp, onSongs }: { onHelp: () => void; onSongs: () => void }) {
+export function TopBar({ onHelp, onSongs, onSave }: { onHelp: () => void; onSongs: () => void; onSave: () => void }) {
   const transport = useTransport();
   const playing = (transport & 1) === 1;
   const recording = (transport & 2) === 2;
@@ -102,6 +102,10 @@ export function TopBar({ onHelp, onSongs }: { onHelp: () => void; onSongs: () =>
         >
           <Circle size={12} fill="currentColor" className={recording ? "animate-pulse text-hot" : "text-hot"} />
           <span className="hidden xl:inline">{recording ? "Stop rec" : "Record"}</span>
+        </Button>
+        <Button size="sm" onClick={onSave} title="Save this set in your browser (your songs)">
+          <Save size={15} />
+          <span className="hidden xl:inline">Save</span>
         </Button>
         <Button size="sm" onClick={exportWav} disabled={exporting} title={mode === "song" ? "Export the whole song as WAV" : "Export 8 bars of the current mix as WAV"}>
           <Download size={15} />

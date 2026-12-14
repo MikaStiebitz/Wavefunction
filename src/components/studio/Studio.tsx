@@ -6,6 +6,7 @@ import { engine } from "@/lib/audio/engine";
 import { sampleBank, syncSamples } from "@/lib/audio/samples";
 import { gsap, useGSAP } from "@/lib/gsap";
 import { useMounted } from "@/lib/hooks";
+import type { DeckId } from "@/lib/project";
 import { decodeProject, isProject, STORAGE_KEY, useStudio } from "@/store/studio";
 import { DeckPanel } from "./Deck";
 import { Arrangement } from "./Arrangement";
@@ -104,8 +105,9 @@ function StudioInner() {
   useEngineBridge();
   const [help, setHelp] = useState(false);
   const closeHelp = useCallback(() => setHelp(false), []);
-  const [songs, setSongs] = useState(false);
-  const closeSongs = useCallback(() => setSongs(false), []);
+  const [songs, setSongs] = useState<{ open: boolean; deck: DeckId | null; tab?: "Yours" }>({ open: false, deck: null });
+  const closeSongs = useCallback(() => setSongs((s) => ({ ...s, open: false })), []);
+  const loadDeck = useCallback((deck: DeckId) => setSongs({ open: true, deck }), []);
   const mode = useStudio((s) => s.project.mode ?? "loop");
   const stage = useRef<HTMLDivElement>(null);
 
@@ -118,7 +120,7 @@ function StudioInner() {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <TopBar onHelp={() => setHelp(true)} onSongs={() => setSongs(true)} />
+      <TopBar onHelp={() => setHelp(true)} onSongs={() => setSongs({ open: true, deck: null })} onSave={() => setSongs({ open: true, deck: null, tab: "Yours" })} />
       <main ref={stage} className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col gap-3 p-3 sm:p-4">
         <h1 className="sr-only">Wavefunction studio</h1>
         <div className="grid gap-3 md:grid-cols-2 xl:h-[min(660px,calc(100dvh-88px))] xl:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(280px,340px)_minmax(0,1fr)_minmax(280px,340px)]">
@@ -126,7 +128,7 @@ function StudioInner() {
             <DeckPanel id="A" />
           </div>
           <div className="order-1 flex min-h-0 flex-col gap-3 md:col-span-2 xl:order-2 xl:col-span-1">
-            <Stage />
+            <Stage onLoad={loadDeck} />
             <MixerBar />
           </div>
           <div className="order-3 min-h-0">
@@ -137,7 +139,7 @@ function StudioInner() {
         <Editor />
       </main>
       <LibraryDialog />
-      <SongsDialog open={songs} onClose={closeSongs} />
+      <SongsDialog open={songs.open} onClose={closeSongs} deck={songs.deck} startTab={songs.tab} />
       <HelpDialog open={help} onClose={closeHelp} />
       <Toast />
     </div>

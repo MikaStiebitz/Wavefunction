@@ -1,12 +1,13 @@
 "use client";
 
-import { Plus } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Disc3, Eject, Plus, Repeat } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { engine, waveBus } from "@/lib/audio/engine";
 import { computePeaks } from "@/lib/audio/renderer";
 import { useFrame, useReducedMotion } from "@/lib/hooks";
-import { layerColor, type DeckId, type Layer } from "@/lib/project";
+import { clipLevel, layerColor, type DeckId, type Layer } from "@/lib/project";
 import { MAX_LAYERS_PER_DECK, useStudio } from "@/store/studio";
+import { sectionTone, TONE_COLOR } from "../songs/SongStructure";
 import { Knob } from "../ui/Knob";
 
 const TAU = Math.PI * 2;
@@ -50,13 +51,13 @@ function peaksOf(data: Float32Array | null) {
   return p;
 }
 
-export function Console() {
+export function Console({ onLoad }: { onLoad?: (deck: DeckId) => void }) {
   return (
     <div className="@container h-full overflow-y-auto px-3 pb-3 scroll-thin">
       <div className="mx-auto grid max-w-[980px] grid-cols-2 items-start gap-3 @[30rem]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @[44rem]:gap-5">
-        <DeckSide id="A" />
+        <DeckSide id="A" onLoad={onLoad} />
         <Mixer />
-        <DeckSide id="B" />
+        <DeckSide id="B" onLoad={onLoad} />
       </div>
     </div>
   );
@@ -64,11 +65,12 @@ export function Console() {
 
 /* ---------- one deck: platter + layer pads ---------- */
 
-function DeckSide({ id }: { id: DeckId }) {
+function DeckSide({ id, onLoad }: { id: DeckId; onLoad?: (deck: DeckId) => void }) {
   const count = useStudio((s) => s.project.decks[id].layers.length);
   return (
     <section aria-label={`Deck ${id} turntable`} className={`@container flex min-w-0 flex-col gap-2.5 ${id === "B" ? "@[30rem]:order-3" : ""}`}>
       <Platter id={id} />
+      <DeckPlayer id={id} onLoad={onLoad} />
       <Pads id={id} />
       <p className="sr-only">{count} layers</p>
     </section>
@@ -283,14 +285,141 @@ function Platter({ id }: { id: DeckId }) {
   );
 }
 
+/* ---------- the song on a deck: sections to jump to, loop, eject ---------- */
+
+function useEngineTick() {
+  return useSyncExternalStore(
+    (cb) => engine.subscribe(cb),
+    () => engine.playing,
+    () => false,
+  );
+}
+
+function DeckPlayer({ id, onLoad }: { id: DeckId; onLoad?: (deck: DeckId) => void }) {
+  const set = useStudio((s) => s.project.decks[id].set);
+  const hasLayers = useStudio((s) => s.project.decks[id].layers.length > 0);
+  const bpm = useStudio((s) => s.project.bpm);
+  const eject = useStudio((s) => s.ejectDeck);
+  const notify = useStudio((s) => s.notify);
+  useEngineTick();
+  const [, redraw] = useState(0);
+  const head = useRef<HTMLSpanElement>(null);
+  const segs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  useFrame(() => {
+    if (!set) return;
+    const pos = engine.deckPosition(id) ?? 0;
+    const cue = engine.deckCue(id);
+    if (head.current) head.current.style.left = `${(pos / set.bars) * 100}%`;
+    set.sections.forEach((sec, i) => {
+      const el = segs.current[i];
+      if (!el) return;
+      const now = pos >= sec.start && pos < sec.start + sec.bars;
+      const cued = cue !== null && cue >= sec.start && cue < sec.start + sec.bars;
+      el.toggleAttribute("data-now", now && cue === null);
+      el.toggleAttribute("data-cue", cued);
+    });
+  }, !!set);
+
+  const btn =
+    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-ink-2 transition-colors hover:bg-panel-press hover:text-ink";
+  if (!set) {
+    return (
+      <div className="mx-auto flex w-full max-w-[300px] items-center gap-2">
+        <button type="button" onClick={() => onLoad?.(id)} className={`${btn} h-8 flex-1 justify-center border border-dashed border-line-soft`}>
+          <Disc3 size={14} /> Load a song onto deck {id}
+        </button>
+      </div>
+    );
+  }
+  const looping = engine.deckLooping(id);
+  return (
+    <div className="mx-auto flex w-full max-w-[300px] flex-col gap-1.5" aria-label={`Song on deck ${id}`} role="group">
+      <div className="flex min-w-0 items-center gap-1">
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[12.5px] font-semibold text-ink" title={set.name}>
+            {set.name}
+          </div>
+          <div className="num text-[10.5px] text-ink-3">
+            {set.bpm} BPM{set.bpm !== bpm ? ` · plays at ${bpm}` : ""}
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-pressed={looping}
+          title={looping ? "Looping this section. Click to carry on through the song." : "Loop the section the deck is in"}
+          onClick={() => {
+            engine.setDeckLoop(id, !looping);
+            redraw((n) => n + 1);
+          }}
+          className={`${btn} ${looping ? "bg-signal-dim text-signal hover:bg-signal-dim hover:text-signal" : ""}`}
+        >
+          <Repeat size={13} /> Loop
+        </button>
+        <button type="button" title="Load another song onto this deck" aria-label={`Load a song onto deck ${id}`} onClick={() => onLoad?.(id)} className={btn}>
+          <Disc3 size={14} />
+        </button>
+        <button
+          type="button"
+          title="Take the song off this deck"
+          aria-label={`Eject deck ${id}`}
+          disabled={!hasLayers}
+          onClick={() => {
+            const before = useStudio.getState().project;
+            eject(id);
+            notify(`Deck ${id} is empty.`, {
+              label: "Undo",
+              run: () => {
+                useStudio.getState().loadProject(before);
+                useStudio.setState({ toast: null });
+              },
+            });
+          }}
+          className={btn}
+        >
+          <Eject size={14} />
+        </button>
+      </div>
+      <div className="relative flex h-7 gap-[2px]" role="group" aria-label="Sections: click to jump there on the next bar">
+        {set.sections.map((sec, i) => {
+          const color = TONE_COLOR[sectionTone(sec.kind)];
+          return (
+            <button
+              key={`${sec.name}-${sec.start}`}
+              ref={(el) => {
+                segs.current[i] = el;
+              }}
+              type="button"
+              title={`${sec.name} · ${sec.bars} bars. Click to jump here on the next bar.`}
+              aria-label={`Jump to ${sec.name}`}
+              onClick={() => engine.jumpDeck(id, sec.start)}
+              style={{ flexGrow: sec.bars, flexBasis: 0, ["--tone" as string]: color }}
+              className="group/sec relative min-w-0 cursor-pointer overflow-hidden rounded-[4px] bg-[color-mix(in_oklch,var(--tone)_18%,transparent)] px-1 text-left text-[10px] font-semibold leading-7 text-ink-3 transition-colors hover:bg-[color-mix(in_oklch,var(--tone)_32%,transparent)] hover:text-ink data-[now]:bg-[color-mix(in_oklch,var(--tone)_42%,transparent)] data-[now]:text-ink data-[cue]:animate-pulse data-[cue]:shadow-[inset_0_0_0_1.5px_var(--tone)] data-[cue]:text-ink"
+            >
+              <span className="block truncate">{sec.name}</span>
+            </button>
+          );
+        })}
+        <span ref={head} aria-hidden className="pointer-events-none absolute -bottom-0.5 -top-0.5 w-0.5 rounded-full bg-ink" style={{ left: 0 }} />
+      </div>
+    </div>
+  );
+}
+
 /* ---------- layer pads: click to mute, Shift-click to solo ---------- */
 
 function Pads({ id }: { id: DeckId }) {
   const layers = useStudio((s) => s.project.decks[id].layers);
   const openLibrary = useStudio((s) => s.openLibrary);
   const empty = Math.max(0, Math.min(MAX_LAYERS_PER_DECK, 8) - layers.length);
+  const many = layers.length > 8;
   return (
-    <div role="group" aria-label={`Deck ${id} layer pads`} className="mx-auto grid w-full max-w-[300px] grid-cols-2 gap-1.5 @[17rem]:grid-cols-4">
+    <div
+      role="group"
+      aria-label={`Deck ${id} layer pads`}
+      data-many={many || undefined}
+      className={`group/pads mx-auto grid w-full max-w-[300px] gap-1.5 ${many ? "grid-cols-4" : "grid-cols-2 @[17rem]:grid-cols-4"}`}
+    >
       {layers.map((l) => (
         <Pad key={l.id} layer={l} deck={id} />
       ))}
@@ -315,15 +444,25 @@ function Pad({ layer, deck }: { layer: Layer; deck: DeckId }) {
   const select = useStudio((s) => s.select);
   const selected = useStudio((s) => s.selectedId === layer.id);
   const glow = useRef<HTMLSpanElement>(null);
+  const pad = useRef<HTMLButtonElement>(null);
+  const set = useStudio((s) => s.project.decks[deck].set);
   const on = !layer.mute;
   useFrame((t) => {
     if (!glow.current) return;
-    const lv = on ? levelAt(t, deck) : 0;
+    // with a song on the deck, a part that rests in this section is dimmed
+    let gate = 1;
+    if (set?.clips[layer.id]) {
+      const pos = engine.deckPosition(deck);
+      gate = pos === null ? 1 : clipLevel({ bars: set.bars, clips: set.clips }, layer.id, pos);
+    }
+    if (pad.current) pad.current.style.opacity = gate > 0.05 ? "1" : "0.45";
+    const lv = on ? levelAt(t, deck) * gate : 0;
     glow.current.style.opacity = String(Math.min(0.55, lv * 0.7));
-  }, on);
+  }, on || !!set);
 
   return (
     <button
+      ref={pad}
       type="button"
       aria-pressed={on}
       aria-label={`${layer.name}: ${on ? "playing" : "muted"}${layer.solo ? ", solo" : ""}`}
@@ -333,7 +472,7 @@ function Pad({ layer, deck }: { layer: Layer; deck: DeckId }) {
         else update(layer.id, { mute: !layer.mute });
       }}
       onDoubleClick={() => select(layer.id)}
-      className={`relative flex h-11 min-w-0 cursor-pointer flex-col justify-end overflow-hidden rounded-lg px-1.5 pb-1 text-left transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.96] ${
+      className={`relative flex h-11 min-w-0 cursor-pointer flex-col justify-end group-data-[many]/pads:h-9 overflow-hidden rounded-lg px-1.5 pb-1 text-left transition-[background-color,box-shadow,transform,opacity] duration-150 active:scale-[0.96] ${
         selected ? "shadow-[inset_0_0_0_1.5px_var(--ink)]" : "shadow-[inset_0_0_0_1px_var(--line-soft)]"
       }`}
       style={{ background: on ? layerColor(layer.hue, 0.42, 0.11) : "var(--panel-hi)" }}

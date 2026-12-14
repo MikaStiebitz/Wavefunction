@@ -2,6 +2,7 @@
 
 import { create } from "zustand";
 import { barsForRate, designerFormula, freshConfig, isMelodic, normalizeDesigner, type DesignerConfig } from "@/lib/designer";
+import { loadOntoDeck, type DeckLoad } from "@/lib/deckload";
 import { demoProject, layerFromPreset, presetById, syncParams } from "@/lib/presets";
 import {
   emptySong,
@@ -61,6 +62,9 @@ interface StudioState {
 
   loadProject: (p: Project) => void;
   resetDemo: () => void;
+  /** Put a whole song on one deck (DJ mode). */
+  loadToDeck: (deck: DeckId, src: Project, name: string) => DeckLoad;
+  ejectDeck: (deck: DeckId) => void;
 }
 
 export const STORAGE_KEY = "wavefunction:project:v1";
@@ -167,7 +171,8 @@ function insertLayer(p: Project, deck: DeckId, layer: Layer, index?: number, cli
   return { ...p, song, decks: { ...p.decks, [deck]: { ...d, layers } } };
 }
 
-export const MAX_LAYERS_PER_DECK = 8;
+/** A whole song (up to 16 parts) fits on one deck for DJ mixing. */
+export const MAX_LAYERS_PER_DECK = 16;
 
 export const useStudio = create<StudioState>((set, get) => ({
   project: normalizeProject(demoProject()),
@@ -394,6 +399,21 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   loadProject: (project) => set({ project: normalizeProject(project), selectedId: null }),
   resetDemo: () => set({ project: normalizeProject(demoProject()), selectedId: null }),
+
+  loadToDeck: (deck, src, name) => {
+    const res = loadOntoDeck(get().project, deck, normalizeProject(src), name, MAX_LAYERS_PER_DECK);
+    set({ project: res.project, selectedId: res.project.decks[deck].layers[0]?.id ?? null });
+    return res;
+  },
+  ejectDeck: (deck) =>
+    set((s) => {
+      const gone = new Set(s.project.decks[deck].layers.map((l) => l.id));
+      const song = s.project.song && { ...s.project.song, clips: Object.fromEntries(Object.entries(s.project.song.clips).filter(([id]) => !gone.has(id))) };
+      return {
+        project: { ...s.project, song, decks: { ...s.project.decks, [deck]: { ...s.project.decks[deck], layers: [], set: null } } },
+        selectedId: s.selectedId && gone.has(s.selectedId) ? null : s.selectedId,
+      };
+    }),
 }));
 
 export function selectLayer(p: Project, id: string | null) {
