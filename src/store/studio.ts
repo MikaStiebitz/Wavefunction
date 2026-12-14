@@ -39,7 +39,7 @@ interface StudioState {
   setEq: (deck: DeckId, band: keyof Deck["eq"], v: number) => void;
 
   addPreset: (deck: DeckId, presetId: string, at?: { index?: number; clipBar?: number }) => string | null;
-  addSampleLayer: (deck: DeckId, sample: SampleRef, at?: { index?: number; clipBar?: number }) => string | null;
+  addSampleLayer: (deck: DeckId, sample: SampleRef, at?: { index?: number; clipBar?: number }, patch?: Partial<DesignerConfig>) => string | null;
   moveLayer: (id: string, deck: DeckId, index: number) => void;
   removeLayer: (id: string) => void;
   duplicateLayer: (id: string) => void;
@@ -223,7 +223,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     });
     return layer.id;
   },
-  addSampleLayer: (deck, sample, at) => {
+  addSampleLayer: (deck, sample, at, patch) => {
     const s = get();
     if (s.project.decks[deck].layers.length >= MAX_LAYERS_PER_DECK) {
       s.notify(`Deck ${deck} is full. Remove a layer first.`);
@@ -232,6 +232,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     const designer: DesignerConfig = { ...freshConfig("sampler"), sample: sample.slot };
     // long samples sound better triggered once per bar
     if (sample.duration > 0.6) designer.steps = designer.steps.map((v, i) => (i === 0 ? 0 : null));
+    Object.assign(designer, patch);
     const formula = designerFormula(designer);
     const layer: Layer = {
       id: uid(),

@@ -8,6 +8,7 @@
  */
 import { getHelpers } from "../math/helpers";
 import type { SampleRef } from "../project";
+import { vocalForSample, type Vocal } from "../vocals";
 import { renderer } from "./renderer";
 
 export const SAMPLE_SR = 48000;
@@ -71,6 +72,15 @@ export async function syncSamples(refs: SampleRef[]) {
     } catch {
       /* storage unavailable: the slot just stays silent */
     }
+    // built-in vocals come back from the pack, e.g. when a share link is opened elsewhere
+    const vocal = data.has(r.id) ? null : vocalForSample(r.id);
+    if (vocal) {
+      try {
+        await storeSample(r.id, await loadVocal(vocal));
+      } catch {
+        /* offline: stays silent until the next sync */
+      }
+    }
   }
   const key = refs.map((r) => `${r.slot}:${r.id}:${data.has(r.id) ? 1 : 0}`).join("|");
   if (key === lastRefs) return;
@@ -108,10 +118,32 @@ export async function deleteSample(id: string) {
 
 /** Decode any audio file the browser understands into mono 48 kHz. */
 export async function decodeFile(file: File): Promise<Float32Array> {
-  const bytes = await file.arrayBuffer();
+  return decodeBytes(await file.arrayBuffer());
+}
+
+async function decodeBytes(bytes: ArrayBuffer): Promise<Float32Array> {
   const ctx = new OfflineAudioContext(1, 1, SAMPLE_SR);
   const buf = await ctx.decodeAudioData(bytes);
   return toMono(buf);
+}
+
+const vocalFiles = new Map<string, Promise<Float32Array>>();
+
+/** Fetch and decode a pack vocal (its slice, tidied like an upload). */
+export async function loadVocal(v: Vocal): Promise<Float32Array> {
+  let file = vocalFiles.get(v.file);
+  if (!file) {
+    file = fetch(`/vocals/${v.file}`).then((r) => {
+      if (!r.ok) throw new Error(`Couldn't load ${v.file}`);
+      return r.arrayBuffer().then(decodeBytes);
+    });
+    vocalFiles.set(v.file, file);
+    file.catch(() => vocalFiles.delete(v.file));
+  }
+  const all = await file;
+  const from = Math.round((v.from ?? 0) * SAMPLE_SR);
+  const to = v.to ? Math.round(v.to * SAMPLE_SR) : all.length;
+  return tidy(all.slice(from, Math.min(to, all.length)));
 }
 
 function toMono(buf: AudioBuffer): Float32Array {

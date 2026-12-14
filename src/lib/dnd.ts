@@ -5,15 +5,18 @@
  * Everything that can be dragged carries one of these MIME types; audio files
  * from the desktop arrive as plain Files.
  */
-import { decodeFile, MAX_SAMPLE_SECONDS, SAMPLE_SR, storeSample, tidy } from "./audio/samples";
+import { decodeFile, loadVocal, MAX_SAMPLE_SECONDS, sampleBank, SAMPLE_SR, storeSample, syncSamples, tidy } from "./audio/samples";
+import type { DesignerConfig } from "./designer";
+import { vocalById, vocalSampleId, type Vocal } from "./vocals";
 import { uid, type DeckId, type SampleRef } from "./project";
 import { MAX_LAYERS_PER_DECK, useStudio } from "@/store/studio";
 
 export const DND_PRESET = "application/x-wf-preset";
 export const DND_SAMPLE = "application/x-wf-sample";
 export const DND_LAYER = "application/x-wf-layer";
+export const DND_VOCAL = "application/x-wf-vocal";
 
-const OURS = [DND_PRESET, DND_SAMPLE, DND_LAYER];
+const OURS = [DND_PRESET, DND_SAMPLE, DND_LAYER, DND_VOCAL];
 
 export function isOurDrag(e: React.DragEvent | DragEvent) {
   const types = Array.from(e.dataTransfer?.types ?? []);
@@ -46,6 +49,40 @@ export async function importAudioFiles(files: File[]): Promise<SampleRef[]> {
     }
   }
   return out;
+}
+
+/** Make a pack vocal available as a sample (reuses it if the set has it already). */
+export async function importVocal(v: Vocal): Promise<SampleRef | null> {
+  const id = vocalSampleId(v);
+  const have = useStudio.getState().project.samples?.find((x) => x.id === id);
+  if (have && sampleBank.get(id)) return have;
+  try {
+    const audio = await loadVocal(v);
+    await storeSample(id, audio);
+    if (have) {
+      await syncSamples(useStudio.getState().project.samples ?? []);
+      return have;
+    }
+    return useStudio.getState().addSample({ id, name: v.name, duration: audio.length / SAMPLE_SR });
+  } catch {
+    useStudio.getState().notify(`Couldn't load ${v.name}. Check your connection.`);
+    return null;
+  }
+}
+
+/** Sampler settings that suit each kind of vocal. */
+function vocalPatch(v: Vocal): Partial<DesignerConfig> {
+  const at = (...idx: number[]) => Array.from({ length: 16 }, (_, i) => (idx.includes(i) ? 0 : null));
+  if (v.kind === "note") return { rate: 8, steps: at(0, 8), decay: 0.5, level: 0.7 };
+  if (v.kind === "phrase") return { rate: 4, steps: at(0), decay: 0.02, level: 0.7 };
+  return { rate: 16, steps: at(0), decay: 0.3, level: 0.75 };
+}
+
+/** Add a pack vocal as a sampler layer. */
+export async function addVocalLayer(v: Vocal, deck: DeckId, at?: { index?: number; clipBar?: number }) {
+  const ref = await importVocal(v);
+  if (!ref) return null;
+  return useStudio.getState().addSampleLayer(deck, ref, at, vocalPatch(v));
 }
 
 /** Store a microphone recording as a sample. */
@@ -95,6 +132,8 @@ export async function handleDrop(dt: DataTransfer, target: DropTarget): Promise<
     s.addPreset(deck, presetId, { index: target.index, clipBar: target.clipBar });
     return true;
   }
+  const vocal = vocalById(dt.getData(DND_VOCAL));
+  if (vocal) return !!(await addVocalLayer(vocal, deck, { index: target.index, clipBar: target.clipBar }));
   const sampleId = dt.getData(DND_SAMPLE);
   if (sampleId) {
     const ref = s.project.samples?.find((x) => x.id === sampleId);

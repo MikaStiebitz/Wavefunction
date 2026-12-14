@@ -3,8 +3,9 @@
 import { Play, Plus, RotateCcw, Search, Square, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { engine } from "@/lib/audio/engine";
-import { deleteSample, overview, sampleBank } from "@/lib/audio/samples";
-import { DND_PRESET, DND_SAMPLE } from "@/lib/dnd";
+import { deleteSample, loadVocal, overview, sampleBank, SAMPLE_SR } from "@/lib/audio/samples";
+import { addVocalLayer, DND_PRESET, DND_SAMPLE, DND_VOCAL } from "@/lib/dnd";
+import { VOCALS, vocalPeaks } from "@/lib/vocals";
 import { barsForRate } from "@/lib/designer";
 import { gsap } from "@/lib/gsap";
 import { compile, makeRenderer } from "@/lib/math/parser";
@@ -32,8 +33,8 @@ export function useDialog(open: boolean, onClose: () => void) {
   return ref;
 }
 
-type Tab = "All" | Preset["group"] | "Your sounds";
-const TABS: Tab[] = ["All", "Drums", "Bass & Lead", "Atmosphere", "Math lab", "Your sounds"];
+type Tab = "All" | Preset["group"] | "Vocals" | "Your sounds";
+const TABS: Tab[] = ["All", "Drums", "Bass & Lead", "Atmosphere", "Math lab", "Vocals", "Your sounds"];
 
 /** Rough waveform of a formula, rendered cheaply on the main thread. */
 function thumb(formula: string, params: Record<string, number>, bars: number): number[] | null {
@@ -72,8 +73,10 @@ interface Row {
   key: string;
   name: string;
   blurb: string;
-  kind: "Designer" | "Math" | "Sample";
+  kind: "Designer" | "Math" | "Sample" | "Vocal";
   formula: string;
+  /** previews by playing audio instead of rendering the formula */
+  audio?: () => Promise<Float32Array>;
   params?: Record<string, number>;
   bars: number;
   peaks: number[] | null;
@@ -149,8 +152,31 @@ export function LibraryDialog() {
     };
   });
 
+  const vocalRows: Row[] = VOCALS.map((v) => ({
+    key: `vox:${v.id}`,
+    name: v.name,
+    blurb: `${v.blurb} · CC0 by ${v.author}`,
+    kind: "Vocal",
+    formula: "y = 0",
+    bars: 1,
+    peaks: vocalPeaks(v),
+    audio: () => loadVocal(v),
+    drag: [DND_VOCAL, v.id],
+    add: (d: DeckId) => {
+      void addVocalLayer(v, d);
+    },
+  }));
+
   const q = query.trim().toLowerCase();
-  const rows = (tab === "Your sounds" ? sampleRows : tab === "All" ? [...presetRows, ...sampleRows] : presetRows.filter((r) => (r as Row & { group?: string }).group === tab)).filter(
+  const pool =
+    tab === "Your sounds"
+      ? sampleRows.filter((r) => !r.key.startsWith("vox-"))
+      : tab === "Vocals"
+        ? vocalRows
+        : tab === "All"
+          ? [...presetRows, ...vocalRows, ...sampleRows.filter((r) => !r.key.startsWith("vox-"))]
+          : presetRows.filter((r) => (r as Row & { group?: string }).group === tab);
+  const rows = pool.filter(
     (r) => !q || r.name.toLowerCase().includes(q) || r.blurb.toLowerCase().includes(q),
   );
 
@@ -161,10 +187,21 @@ export function LibraryDialog() {
       return;
     }
     setPlaying(r.key);
+    if (r.audio) {
+      try {
+        const data = await r.audio();
+        await engine.auditionBuffer(data, SAMPLE_SR, 0, () => setPlaying((p) => (p === r.key ? null : p)));
+      } catch {
+        setPlaying(null);
+        notify(`Couldn't load ${r.name}.`);
+      }
+      return;
+    }
     const ok = await engine.auditionFormula(r.formula, bpm, r.bars, r.params);
     if (!ok) setPlaying(null);
   };
 
+  const ownCount = (samples ?? []).filter((x) => !x.id.startsWith("vox-")).length;
   const target = deck ?? "A";
   const full = (d: DeckId) => decks[d].layers.length >= MAX_LAYERS_PER_DECK;
 
@@ -217,10 +254,17 @@ export function LibraryDialog() {
             }`}
           >
             {t}
-            {t === "Your sounds" && samples?.length ? <span className="num ml-1.5 text-[11px] opacity-70">{samples.length}</span> : null}
+            {t === "Your sounds" && ownCount ? <span className="num ml-1.5 text-[11px] opacity-70">{ownCount}</span> : null}
           </button>
         ))}
       </nav>
+
+      {tab === "Vocals" && (
+        <p className="border-b border-line-soft bg-bg-2/60 px-5 py-3 text-[12.5px] leading-relaxed text-ink-3">
+          Real voices from Freesound, all <span className="text-ink-2">CC0</span>: public domain, free for commercial use, no
+          credit needed. They load as sampler layers, so the piano roll pitches them and the knobs shape them.
+        </p>
+      )}
 
       {tab === "Your sounds" && (
         <div className="flex flex-wrap items-center gap-2 border-b border-line-soft bg-bg-2/60 px-5 py-3">
@@ -261,14 +305,14 @@ export function LibraryDialog() {
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-[14px] font-medium text-ink">{r.name}</span>
-                  <span className={`shrink-0 rounded px-1.5 text-[10.5px] font-medium ${r.kind === "Math" ? "bg-panel-press text-ink-2" : r.kind === "Sample" ? "bg-hot-dim text-hot" : "bg-signal-dim text-signal"}`}>
+                  <span className={`shrink-0 rounded px-1.5 text-[10.5px] font-medium ${r.kind === "Math" ? "bg-panel-press text-ink-2" : r.kind === "Sample" || r.kind === "Vocal" ? "bg-hot-dim text-hot" : "bg-signal-dim text-signal"}`}>
                     {r.kind}
                   </span>
                 </div>
                 <div className="truncate text-[12.5px] text-ink-3">{r.blurb}</div>
               </div>
               <span className="hidden sm:block">
-                <Thumb peaks={r.peaks} color={r.kind === "Sample" ? "var(--hot)" : "var(--signal)"} />
+                <Thumb peaks={r.peaks} color={r.kind === "Sample" || r.kind === "Vocal" ? "var(--hot)" : "var(--signal)"} />
               </span>
               <div className="flex items-center gap-1">
                 {r.remove && (
@@ -290,7 +334,7 @@ export function LibraryDialog() {
         })}
         {!rows.length && (
           <li className="px-5 py-12 text-center text-[13.5px] text-ink-3">
-            {tab === "Your sounds" && !samples?.length ? "No samples yet. Upload a file or record one with your microphone." : "Nothing matches that search."}
+            {tab === "Your sounds" && !ownCount ? "No samples yet. Upload a file or record one with your microphone." : "Nothing matches that search."}
           </li>
         )}
       </ul>
