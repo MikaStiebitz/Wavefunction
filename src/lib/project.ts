@@ -28,6 +28,12 @@ export interface Layer {
   tone?: number;
   /** -1 = soft transients … 0 = as rendered … 1 = harder hits. */
   punch?: number;
+  /** 0 … 1 tempo-synced echo (see audio/shape.ts). */
+  echo?: number;
+  /** Echo time in 16th steps, default 3 (dotted eighth). */
+  echoTime?: number;
+  /** 0 … 1 reverb. */
+  space?: number;
 }
 
 export interface Deck {

@@ -12,14 +12,14 @@
  *   melodic 0-9 a b c = semitones above the root, - = hold, . = rest
  */
 import { barsForRate, designerFormula, normalizeDesigner, type DesignerConfig, type Instrument } from "./designer";
-import { needsShape, shapeLoop } from "./audio/shape";
+import { layerShape, needsShape, shapeLoop } from "./audio/shape";
 import { compile, makeRenderer } from "./math/parser";
 import { presetById, syncParams } from "./presets";
 import { LOFI_SONGS, makeLofi } from "./lofi";
-import { arp, bass, COZY, dusty, keys, softBass, DARK, DEEP, DRONE, EPIC, HERO, HOVER, melody, pad, POP, RISER, SAD, stab, VINYL, WIND, wobble } from "./sounds";
+import { acid303, acidKnobs, arp, bass, bleep, COZY, dusty, keys, rumble, softBass, DARK, DEEP, DRONE, EPIC, HERO, HOVER, melody, pad, POP, RISER, SAD, stab, VINYL, WIND, wobble } from "./sounds";
 import { clipActive, clipLevel, isDrumLayer, tuneRatio, uid, type Clip, type DeckId, type Layer, type Project, type SongSection } from "./project";
 
-export type SongCategory = "Club" | "Game" | "Lo-fi" | "Background";
+export type SongCategory = "Techno" | "Club" | "Game" | "Lo-fi" | "Background";
 
 export interface SongLayerDef {
   name: string;
@@ -33,6 +33,10 @@ export interface SongLayerDef {
   preset?: string;
   formula?: string;
   bars?: 1 | 2 | 4;
+  /** knob values for the formula's free names */
+  params?: Layer["params"];
+  /** pitch and finishing: Echo, Space, Tone, Punch, Transpose */
+  fx?: Pick<Layer, "tune" | "tone" | "punch" | "echo" | "echoTime" | "space">;
 }
 
 export interface SongPreset {
@@ -154,10 +158,11 @@ function layerFromDef(def: SongLayerDef, hue: number): Layer {
     volume = def.volume ?? p.volume ?? 0.8;
   } else {
     formula = def.formula!;
-    params = syncParams(formula, {});
+    params = syncParams(formula, {}, def.params);
     bars = def.bars ?? 4;
   }
-  return { id: uid(), name: def.name, hue, formula, params, bars, volume, pan: 0, mute: false, solo: false, designer };
+  const fx = { ...(def.preset ? presetById(def.preset).fx : undefined), ...def.fx };
+  return { id: uid(), name: def.name, hue, formula, params, bars, volume, pan: 0, mute: false, solo: false, designer, ...fx };
 }
 
 export function projectFromSong(s: SongPreset): Project {
@@ -228,7 +233,7 @@ export function mixSong(p: Project, sr: number, fromBar = 0, bars = p.song?.bars
     let loop: Float32Array = new Float32Array(barLen * l.bars);
     const r = tuneRatio(l);
     makeRenderer(c.code)(loop, 0, sr / r, p.bpm / r, Object.fromEntries(Object.entries(l.params).map(([k, v]) => [k, v.value])));
-    const shape = { tone: l.tone, punch: l.punch };
+    const shape = layerShape(l, p.bpm, sr);
     if (needsShape(shape)) loop = shapeLoop(loop, sr, shape);
     const vol = l.volume * l.volume * (isDrumLayer(l) ? drums : 1);
     if (vol <= 0) continue;
@@ -275,12 +280,121 @@ const impact = (deck: DeckId, on: string): SongLayerDef => ({ name: "Impact", de
 
 const CLUB = "intro:16 build:8 drop1=drop:16 break:16 build2=build:8 drop2=drop:16 outro:16";
 
+const sweep = (deck: DeckId, on: string): SongLayerDef => ({ name: "Sweep", deck, on, preset: "sweep" });
+const downlifter = (deck: DeckId, on: string): SongLayerDef => ({ name: "Downlifter", deck, on, preset: "downlifter" });
+/** A minor, one chord: techno often sits on a single chord and moves the sound instead. */
+const AMIN = { c: [0, 0, 0, 0], q: [3, 3, 3, 3] };
+const ACID_A = "A1 . A1! A2~ . C2 A1 G1~ A1 . E2! . A1 - C2~ D2";
+const ACID_B = "A1 A1 . A2! . A1 C2~ . A1! . G1 A1 . E2~ D2 C2";
+
 export const SONGS: SongPreset[] = [
+  /* ---------------------------- Techno ---------------------------- */
+  {
+    id: "hard-pressure",
+    name: "Hard Pressure",
+    category: "Techno",
+    genre: "Hard techno",
+    mood: ["relentless", "dark", "industrial"],
+    bpm: 150,
+    blurb: "Distorted kick with a rumble under it, metal hits in a big room, an alarm stab into echo and a short breakdown that slams back in.",
+    form: "intro:16 build:8 drop1=drop:16 break:8 build2=build:8 drop2=drop:16 outro:8",
+    layers: [
+      { name: "Hard kick", deck: "A", on: "intro build:first6 drop build2:first4 outro", preset: "hard-kick" },
+      { name: "Rumble", deck: "A", on: "intro:from8 build:first6 drop outro:first4", formula: rumble(29, 0.45, 3), bars: 1, volume: 0.8 },
+      { name: "Open hat", deck: "A", on: "intro:from8 build drop build2:half outro", preset: "open-hat" },
+      { name: "Clap", deck: "A", on: "build:from4 drop", preset: "room-clap" },
+      { name: "16th hats", deck: "A", on: "drop2", inst: "hat", pat: HATS16, cfg: { level: 0.16, decay: 50 } },
+      { name: "Industrial hit", deck: "A", on: "drop break:half", preset: "industrial" },
+      roll("A", "build:last2 build2:last4"),
+      crash("A", "drop:first4"),
+      impact("A", "drop:first4"),
+      { name: "Alarm stab", deck: "B", on: "drop break:first4", formula: stab(DARK, 60, "x..x..x...x..x..", "sqr", 0.08, 11), fx: { echo: 0.35, echoTime: 3, tone: -0.15 } },
+      { name: "Hoover", deck: "B", on: "drop2", formula: arp(DARK, 57, "0.0.3.0.5.0.3.0.", "saw", 0.1, 6), fx: { space: 0.35, punch: 0.3 } },
+      { name: "Dark pad", deck: "B", on: "break build2", formula: pad(DARK, 45, "saw", 0.07), volume: 0.75, fx: { space: 0.6 } },
+      sweep("B", "build:last4 build2:last4"),
+      downlifter("B", "break:first2"),
+    ],
+  },
+  {
+    id: "peak-hour",
+    name: "Peak Hour",
+    category: "Techno",
+    genre: "Peak-time techno",
+    mood: ["driving", "big", "euphoric"],
+    bpm: 132,
+    blurb: "A rolling 16th bass ducked by the kick, ride and open hats, a dub chord into a dotted echo and long sweeps into every drop.",
+    form: CLUB,
+    layers: [
+      { name: "Kick", deck: "A", on: "intro build:first6 drop build2:first6 outro:first12", inst: "kick", pat: K4, cfg: { drive: 0.5 } },
+      { name: "Rumble", deck: "A", on: "intro:from8 drop1", formula: rumble(33, 0.36), bars: 1, volume: 0.75 },
+      { name: "Open hat", deck: "A", on: "intro:from8 build drop build2 outro:first8", preset: "open-hat" },
+      { name: "Ride", deck: "A", on: "drop2 outro:first8", preset: "ride" },
+      { name: "Clap", deck: "A", on: "build:from4 drop build2", preset: "room-clap" },
+      { name: "Shaker", deck: "A", on: "drop", inst: "hat", pat: HATS16, cfg: { level: 0.12, swing: 0.06 } },
+      roll("A", "build:last2 build2:last2"),
+      crash("A", "drop:first4 break:first4"),
+      { name: "Rolling bass", deck: "B", on: "build:half drop outro:first8", formula: bass(AMIN, 33, ".xxx.xxx.xxx.xxx", "saw", 0.4, 10), fx: { tone: -0.2 } },
+      { name: "Dub chord", deck: "B", on: "intro:from8 drop break", preset: "dub-chord" },
+      { name: "Bleep", deck: "B", on: "drop2 break:from8 build2", formula: bleep(76, "x..x..x...x..x..", 0.2), bars: 1, fx: { echo: 0.5, echoTime: 3, space: 0.2 } },
+      { name: "Pad", deck: "B", on: "break build2", formula: pad(DEEP, 45, "saw", 0.06, 2), volume: 0.7, fx: { space: 0.7 } },
+      sweep("B", "build:last4 build2:last4"),
+      downlifter("B", "break:first2"),
+      impact("B", "drop:first4"),
+    ],
+  },
+  {
+    id: "hypnotic",
+    name: "Hypnotic State",
+    category: "Techno",
+    genre: "Hypnotic techno",
+    mood: ["deep", "trance-like", "minimal"],
+    bpm: 128,
+    blurb: "Almost nothing changes and that is the point: a rumble, a bleep in a long echo and a chord far away in the room, layered bar by bar.",
+    form: "intro:16 groove:16 deep:16 break:8 build:8 drop:16 outro:16",
+    layers: [
+      { name: "Kick", deck: "A", on: "intro groove deep build:first6 drop outro", inst: "kick", pat: K4, cfg: { drive: 0.3, decay: 7.5 } },
+      { name: "Rumble", deck: "A", on: "groove deep drop", formula: rumble(31, 0.34, 1.8), bars: 1, volume: 0.75 },
+      { name: "Off-hat", deck: "A", on: "intro:from8 groove deep drop outro:first8", inst: "hat", pat: OFFHAT, cfg: { decay: 24, level: 0.3 } },
+      { name: "Shaker", deck: "A", on: "deep drop", inst: "hat", pat: "x.xxx.xxx.xxx.xx", cfg: { level: 0.1, swing: 0.1, decay: 60 } },
+      { name: "Rim", deck: "A", on: "groove:from8 deep drop", inst: "rim", pat: "...x..x....x.x..", fx: { echo: 0.3, echoTime: 3 } },
+      { name: "Bleep", deck: "B", on: "groove deep break build drop", formula: bleep(69, "..x..X....x..x..", 0.2), bars: 1, fx: { echo: 0.65, echoTime: 3, space: 0.3 } },
+      { name: "Far chord", deck: "B", on: "deep break drop", preset: "dub-chord", fx: { tone: -0.5, echo: 0.5, echoTime: 6, space: 0.8 } },
+      { name: "Low drone", deck: "B", on: "break build", formula: pad(DRONE, 33, "tri", 0.1, 3), volume: 0.7, fx: { space: 0.5 } },
+      sweep("B", "build:last4"),
+    ],
+  },
+  {
+    id: "acid-ritual",
+    name: "Acid Ritual",
+    category: "Techno",
+    genre: "Acid techno",
+    mood: ["squelchy", "hypnotic", "raw"],
+    bpm: 135,
+    blurb: "A 303-style line with accents and slides, its filter opening through the build, a second, brighter line in the last drop.",
+    form: CLUB,
+    layers: [
+      { name: "Kick", deck: "A", on: "intro build:first6 drop build2:first6 outro:first12", inst: "kick", pat: K4, cfg: { drive: 0.6 } },
+      { name: "Rumble", deck: "A", on: "drop outro:first8", formula: rumble(33, 0.32), bars: 1, volume: 0.7 },
+      { name: "Open hat", deck: "A", on: "intro:from8 build drop build2 outro:first8", preset: "open-hat" },
+      { name: "Clap", deck: "A", on: "drop build2", preset: "room-clap" },
+      { name: "Ride", deck: "A", on: "drop2", preset: "ride" },
+      { name: "Perc", deck: "A", on: "drop break:from8", inst: "perc", pat: "..x....x..x....x", cfg: { level: 0.24 }, fx: { echo: 0.25, echoTime: 3 } },
+      roll("A", "build:last2 build2:last2"),
+      crash("A", "drop:first4"),
+      { name: "Acid", deck: "B", on: "intro:from8 drop1 outro:first8", formula: acid303(ACID_A), params: acidKnobs(300, 0.7, 0.5), bars: 1, volume: 0.75, fx: { echo: 0.2, echoTime: 3 } },
+      { name: "Acid build", deck: "B", on: "build build2", formula: acid303(ACID_A, "saw", 0.3, 2.5), params: acidKnobs(160, 0.8, 0.35), bars: 4, volume: 0.75, fx: { echo: 0.3, echoTime: 3 } },
+      { name: "Acid 2", deck: "B", on: "drop2", formula: acid303(ACID_B, "sqr"), params: acidKnobs(520, 0.75, 0.7), bars: 1, volume: 0.7, fx: { echo: 0.3, echoTime: 3, space: 0.15 } },
+      { name: "Break acid", deck: "B", on: "break", formula: acid303(ACID_B), params: acidKnobs(140, 0.9, 0.25), bars: 1, volume: 0.7, fx: { echo: 0.5, echoTime: 6, space: 0.5 } },
+      { name: "Pad", deck: "B", on: "break build2:first4", formula: pad(DARK, 45, "saw", 0.06), volume: 0.7, fx: { space: 0.6 } },
+      sweep("B", "build:last4 build2:last4"),
+      downlifter("B", "break:first2"),
+    ],
+  },
   /* ----------------------------- Club ----------------------------- */
   {
     id: "warehouse",
     name: "Warehouse Pressure",
-    category: "Club",
+    category: "Techno",
     genre: "Techno",
     mood: ["dark", "driving"],
     bpm: 130,
@@ -402,7 +516,7 @@ export const SONGS: SongPreset[] = [
   {
     id: "peak-time",
     name: "Peak Time Rave",
-    category: "Club",
+    category: "Techno",
     genre: "Hard techno",
     mood: ["intense", "raw"],
     bpm: 145,
@@ -749,6 +863,7 @@ export const SONGS: SongPreset[] = [
 SONGS.push(...LOFI_SONGS);
 
 export const SONG_CATEGORIES: { id: SongCategory; blurb: string }[] = [
+  { id: "Techno", blurb: "Hard, peak-time, hypnotic and acid" },
   { id: "Club", blurb: "Builds, drops and breakdowns" },
   { id: "Game", blurb: "Themes, battles and stages" },
   { id: "Lo-fi", blurb: "Slow, warm and dusty. Make your own" },

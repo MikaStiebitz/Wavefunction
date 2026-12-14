@@ -254,3 +254,123 @@ export const LOFI_PROGS: { name: string; prog: Prog }[] = [
   { name: "vi–IV–I–V", prog: { c: [9, 5, 0, 7], q: [3, 4, 4, 4], s: [10, 11, 11, 10] } },
   { name: "i–VI–iv–v", prog: { c: [0, 8, 5, 7], q: [3, 4, 3, 3], s: [10, 11, 10, 10] } },
 ];
+
+/* ------------------------------------------------------------------ */
+/* Techno                                                              */
+/* ------------------------------------------------------------------ */
+
+const ACID_NOTE = /^([A-G])([#b]?)(-?\d)([!~]*)$/;
+const hz2 = (m: number) => (440 * Math.pow(2, (m - 69) / 12)).toFixed(2);
+/** Slide speed: the pitch glides with a time constant of 1/SLIDE of a 16th. */
+const SLIDE = 5;
+
+/**
+ * A 303-style acid line: a saw (or square) through a resonant low-pass whose
+ * envelope opens on every new note. Written as Fourier partials, each one
+ * weighted by the filter's response at its frequency, so it stays pure math.
+ *
+ * pat: 16 tokens, one per 16th. "A1" a note, "A1!" accented (louder, the
+ * filter snaps open), "C2~" slides into C2 from the note before (no new
+ * attack, the pitch glides), "-" holds the note before, "." rest.
+ * The free names cut (Hz), res (0 … 1) and envmod (0 … 1) become knobs.
+ * rise opens the filter by that many octaves over 4 bars (use a 4-bar loop).
+ */
+export function acid303(pat: string, wave: "saw" | "sqr" = "saw", level = 0.3, rise = 0): string {
+  const tok = pat.trim().split(/\s+/);
+  const N = 16;
+  const f: number[] = [], p: number[] = [], g: number[] = [], s: number[] = [], a: number[] = [];
+  let prev: number | null = null;
+  for (let i = 0; i < N; i++) {
+    const t = tok[i] ?? ".";
+    if (t === "-" && prev !== null && i > 0) {
+      f.push(prev); p.push(prev); g.push(1); s.push(1); a.push(a[i - 1] ?? 0);
+      continue;
+    }
+    const m = ACID_NOTE.exec(t);
+    if (!m) {
+      f.push(prev ?? 110); p.push(prev ?? 110); g.push(0); s.push(0); a.push(0);
+      prev = null;
+      continue;
+    }
+    const midi = 12 * (Number(m[3]) + 1) + NOTE[m[1]] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0);
+    const hz = Number(hz2(midi));
+    const slide = m[4].includes("~") && prev !== null && i > 0;
+    f.push(hz); p.push(slide ? prev! : hz); g.push(1); s.push(slide ? 1 : 0); a.push(m[4].includes("!") ? 1 : 0);
+    prev = hz;
+  }
+  // a note that the next one slides into holds its gate open
+  const hold = s.map((_, i) => (i + 1 < N && s[i + 1] ? 1 : 0));
+  // steps since the last fresh attack (the filter envelope keeps falling through slides)
+  const age: number[] = [];
+  // phase carried into a slide, in Hz·(one 16th): keeps the wave continuous
+  const off: number[] = [];
+  const glide = (1 - Math.exp(-SLIDE)) / SLIDE;
+  for (let i = 0; i < N; i++) {
+    age.push(s[i] ? age[i - 1] + 1 : 0);
+    off.push(s[i] ? +(off[i - 1] + f[i - 1] + (p[i - 1] - f[i - 1]) * glide).toFixed(3) : 0);
+  }
+  const partial = wave === "sqr" ? "mod(k, 2)·" : "";
+  return [
+    `f = ${tup(f)}`,
+    `p = ${tup(p)}`,
+    `o = ${tup(off)}`,
+    `g = ${tup(g)}`,
+    `s = ${tup(s)}`,
+    `c = ${tup(hold)}`,
+    `a = ${tup(a)}`,
+    `h = ${tup(age)}`,
+    "D = 15/bpm",
+    "u = ts/D",
+    `w = D·(o[step] + f[step]·u + (p[step] - f[step])·(1 - e^(-${SLIDE}u))/${SLIDE})`,
+    `F = f[step] + (p[step] - f[step])·e^(-${SLIDE}u)`,
+    "E = e^(-(u + h[step])·(1.3 + 1.7a[step]))",
+    `fc = min(cut·2^(5·envmod·E·(1 + 0.6a[step])${rise ? ` + ${rise}·beat/16` : ""}), 9000)`,
+    "q = 0.7 + 9·res",
+    `z = sum(k, 1, 36, ${partial}sin(2π·k·w)/k/sqrt((1 - (k·F/fc)^2)^2 + (k·F/(fc·q))^2)/(1 + (k·F/fc)^2)·clamp((0.45·sr - k·F)/200, 0, 1))`,
+    "A = g[step]·(1 - (1 - s[step])·e^(-900ts))·mix(clamp((0.6 - u)·14, 0, 1), 1, c[step])·(0.72 + 0.4a[step])",
+    `y = ${level}·drive(1.3·z·A, 1.8)`,
+  ].join("\n");
+}
+
+/** Knob ranges for acid303's cut, res and envmod. */
+export const acidKnobs = (cut = 320, res = 0.65, env = 0.55) => ({
+  cut: { value: cut, min: 80, max: 2400 },
+  res: { value: res, min: 0, max: 1 },
+  envmod: { value: env, min: 0, max: 1 },
+});
+
+/**
+ * Techno rumble: the low, fluttering tail that sits between the kicks. Real
+ * tracks get it from a reverb on the kick, low-passed and ducked; here it is
+ * a sub that swells after every beat and wobbles in pitch and level.
+ */
+export function rumble(root = 31, level = 0.42, grit = 2.4): string {
+  return [
+    `f = mtof(${root})`,
+    "v = (1 - e^(-14tb))·e^(-2.4tb)·(1 - e^(-30·(60/bpm - tb)))",
+    "m = 0.6 + 0.4·snoise(t·9)",
+    `y = ${level}·drive(v·m·(sin(2π·f·t + 0.9·snoise(t·36)) + 0.3sin(4π·f·t + 0.6·snoise(t·50 + 4))), ${grit})`,
+  ].join("\n");
+}
+
+/** Noise sweep that rises over `bars` bars: the classic build-up. */
+export function sweepUp(bars: 2 | 4 = 4, level = 0.24): string {
+  return `u = t/(${bars * 240}/bpm)\ny = ${level}·u^2·(noise(t·(900 + 18000·u^2)) - noise(t·(900 + 18000·u^2) + 7)·0.5)`;
+}
+
+/** Falling noise and a pitch-dropping sine: the downlifter after an impact. */
+export const DOWNLIFTER =
+  "u = t/(480/bpm)\nv = 1 - u\ny = 0.26·v^3·noise(t·(300 + 15000·v^2)) + 0.22·v^2·sin(2π·(55·t + 360·(1 - e^(-3t))/3))";
+
+/** Dub-techno chord: a minor seventh of saws, short and bright, made to feed Echo and Space. */
+export function dubChord(p: Prog, base: number, gates: string, level = 0.08, decay = 20): string {
+  const ed = gateEdges(gates);
+  const v = (o: string) => `saw(mtof(r + ${o})·t) + saw(mtof(r + ${o})·1.004·t)`;
+  return `${progLines(p)}\nz = ${tup(seventh(p))}\ng = ${gateTuple(gates)}\n${ed.lines}\nr = ${base} + c[bar]\nh = ${v("0")} + ${v("q[bar]")} + ${v("7")} + ${v("z[bar]")}\ny = ${level}·g[step]·h·e^(-${decay}·ts)·(1 - e^(-600·ts))·${ed.factor}`;
+}
+
+/** Hypnotic FM bleep: a short metallic note on a 16th pattern (x hit, X accent). */
+export function bleep(note: number, pat: string, level = 0.22, decay = 30): string {
+  const ch = pad16(pat);
+  return `g = ${tup(ch.map((c) => (c === "X" ? 1 : c === "x" ? 0.6 : 0)))}\nf = mtof(${note})\ny = ${level}·g[step]·sin(2π·f·ts + 2.4·e^(-28ts)·sin(2π·1.5·f·ts))·e^(-${decay}·ts)·(1 - e^(-2000·ts))`;
+}

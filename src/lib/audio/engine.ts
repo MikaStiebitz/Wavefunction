@@ -14,7 +14,7 @@ import { compile } from "../math/parser";
 import { clipLevel, isDrumLayer, tuneRatio, type Deck, type DeckId, type Layer, type Project, type Song } from "../project";
 import { renderer } from "./renderer";
 import { sampleBank } from "./samples";
-import { needsShape, shapeLoop } from "./shape";
+import { layerShape, needsShape, shapeKey as finishKey, shapeLoop, type ShapeOptions } from "./shape";
 
 export const SAMPLE_RATE = 48000;
 
@@ -319,8 +319,8 @@ class Engine {
     // frequency moves by r while bars stay exactly as long (sampler-style pitch).
     const r = tuneRatio(layer);
     const key = `${compiled.code}|${JSON.stringify(params)}|${length}|${bpm}|${r}${usesSamples ? `|s${sampleBank.version}` : ""}`;
-    const shape = { tone: layer.tone ?? 0, punch: layer.punch ?? 0 };
-    const shapeKey = `${shape.tone}|${shape.punch}`;
+    const shape = layerShape(layer, bpm, SAMPLE_RATE);
+    const shapeKey = finishKey(shape);
     if (key === rt.key && rt.raw && shapeKey !== rt.shapeKey) {
       this.applyShape(rt, rt.raw, shape, shapeKey);
       return;
@@ -340,12 +340,12 @@ class Engine {
       rt.raw = res.data;
       // read the latest Tone/Punch: they may have moved while this rendered
       const now = this.project && [...this.project.decks.A.layers, ...this.project.decks.B.layers].find((l) => l.id === rt.id);
-      const sh = now ? { tone: now.tone ?? 0, punch: now.punch ?? 0 } : shape;
-      this.applyShape(rt, res.data, sh, `${sh.tone}|${sh.punch}`);
+      const sh = now ? layerShape(now, bpm, SAMPLE_RATE) : shape;
+      this.applyShape(rt, res.data, sh, finishKey(sh));
     });
   }
 
-  private applyShape(rt: LayerRuntime, raw: Float32Array, shape: { tone: number; punch: number }, shapeKey: string) {
+  private applyShape(rt: LayerRuntime, raw: Float32Array, shape: ShapeOptions, shapeKey: string) {
     const data = needsShape(shape) ? shapeLoop(raw, SAMPLE_RATE, shape) : raw;
     rt.shapeKey = shapeKey;
     rt.data = data;

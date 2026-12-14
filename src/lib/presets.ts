@@ -1,11 +1,12 @@
-import { barsForRate, DESIGNER_DEFAULTS, designerFormula, type DesignerConfig, type Instrument } from "./designer";
+import { barsForRate, DESIGNER_DEFAULTS, designerFormula, withCharacter, type DesignerConfig, type Instrument } from "./designer";
 import { compile } from "./math/parser";
 import { defaultParam, uid, type Layer, type ParamDef, type Project } from "./project";
+import { acid303, acidKnobs, bleep, DOWNLIFTER, dubChord, rumble, sweepUp } from "./sounds";
 
 export interface Preset {
   id: string;
   name: string;
-  group: "Drums" | "Bass & Lead" | "Atmosphere" | "Math lab";
+  group: "Drums" | "Bass & Lead" | "Atmosphere" | "Techno" | "Math lab";
   blurb: string;
   /** Designer presets generate their formula; formula presets are hand-written math. */
   designer?: DesignerConfig;
@@ -13,6 +14,8 @@ export interface Preset {
   params?: Record<string, ParamDef>;
   bars?: 1 | 2 | 4;
   volume?: number;
+  /** Pitch and finishing the layer starts with (Echo, Space, Tone …). */
+  fx?: Pick<Layer, "tune" | "tone" | "punch" | "echo" | "echoTime" | "space">;
 }
 
 const d = (i: Instrument, patch: Partial<DesignerConfig> = {}): DesignerConfig => ({
@@ -57,6 +60,98 @@ f = mtof(57 + c[x/4])
 y = {2x} < 0.5 ? 0.42·tanh(3sin(2π·f·t) + sin(4π·f·t))·e^(-9{2x}) : 0`,
     bars: 4,
     volume: 0.7,
+  },
+  /* ----------------------------- Techno ---------------------------- */
+  {
+    id: "hard-kick",
+    name: "Hard kick",
+    group: "Techno",
+    blurb: "Distorted, fast pitch drop, for 145–155 BPM",
+    designer: withCharacter(d("kick"), "hard"),
+    fx: { punch: 0.35 },
+  },
+  {
+    id: "rumble",
+    name: "Rumble",
+    group: "Techno",
+    blurb: "Fluttering sub that swells between the kicks",
+    formula: rumble(31),
+    bars: 1,
+    volume: 0.8,
+  },
+  {
+    id: "acid-303",
+    name: "303 acid line",
+    group: "Techno",
+    blurb: "Resonant filter, accents (!) and slides (~). Knobs: cut, res, envmod",
+    formula: acid303("A1 . A1! A2~ . C2 A1 G1~ A1 . E2! . A1 - C2~ D2"),
+    params: acidKnobs(),
+    bars: 1,
+    volume: 0.7,
+    fx: { echo: 0.2, echoTime: 3 },
+  },
+  {
+    id: "open-hat",
+    name: "Open hat",
+    group: "Techno",
+    blurb: "909-style open hat on the off-beats",
+    designer: d("hat", { decay: 11, level: 0.34 }),
+  },
+  {
+    id: "room-clap",
+    name: "Clap in a room",
+    group: "Techno",
+    blurb: "Clap on 2 and 4 with a short reverb",
+    designer: d("clap"),
+    fx: { space: 0.4 },
+  },
+  {
+    id: "dub-chord",
+    name: "Dub chord",
+    group: "Techno",
+    blurb: "Minor-seventh stab into a 3/16 echo",
+    formula: dubChord({ c: [0, 0, 0, 0], q: [3, 3, 3, 3] }, 57, "..x.......x....."),
+    bars: 4,
+    volume: 0.65,
+    fx: { tone: -0.4, echo: 0.6, echoTime: 3, space: 0.3 },
+  },
+  {
+    id: "bleep",
+    name: "Hypnotic bleep",
+    group: "Techno",
+    blurb: "A short FM note that loops and echoes",
+    formula: bleep(72, "..x..X....x..x.."),
+    bars: 1,
+    volume: 0.6,
+    fx: { echo: 0.45, echoTime: 3 },
+  },
+  {
+    id: "industrial",
+    name: "Industrial hit",
+    group: "Techno",
+    blurb: "Metallic FM perc, distorted, in a big room",
+    designer: withCharacter(d("perc", { steps: [null, null, 0, null, null, null, null, 0, null, null, 0, null, null, null, null, null] }), "hard"),
+    fx: { space: 0.55, tone: 0.2 },
+  },
+  {
+    id: "sweep",
+    name: "Noise sweep",
+    group: "Techno",
+    blurb: "White noise opening up over four bars",
+    formula: sweepUp(4),
+    bars: 4,
+    volume: 0.7,
+    fx: { space: 0.35 },
+  },
+  {
+    id: "downlifter",
+    name: "Downlifter",
+    group: "Techno",
+    blurb: "Falling noise and pitch after a drop",
+    formula: DOWNLIFTER,
+    bars: 2,
+    volume: 0.7,
+    fx: { space: 0.4 },
   },
   {
     id: "shepard",
@@ -144,6 +239,7 @@ export function layerFromPreset(p: Preset, hue: number): Layer {
     mute: false,
     solo: false,
     designer: p.designer ? { ...p.designer, steps: [...p.designer.steps] } : null,
+    ...p.fx,
   };
 }
 

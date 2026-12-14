@@ -8,7 +8,7 @@ import { compile } from "@/lib/math/parser";
 import { layerColor, type Layer } from "@/lib/project";
 import { PRESETS } from "@/lib/presets";
 import { layerDeck, selectLayer, useStudio, type EditorTab } from "@/store/studio";
-import { toneCutoff } from "@/lib/audio/shape";
+import { ECHO_TIMES, toneCutoff } from "@/lib/audio/shape";
 import { Knob } from "../ui/Knob";
 import { Button, Segmented, Tex } from "../ui/primitives";
 import { DesignerPanel } from "./Designer";
@@ -207,6 +207,8 @@ function Preview({
   );
 }
 
+const ECHO_LABELS = ["1/16", "1/8", "3/16", "1/4", "3/8", "1/2"];
+
 const hz = (f: number) => (f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 0 : 1)}k` : `${Math.round(f)}`);
 
 /** Pitch and finishing that work on any layer, formula or designer. */
@@ -216,11 +218,12 @@ function LayerFinish({ layer, color }: { layer: Layer; color: string }) {
   const semis = Math.round(tune);
   const cents = Math.round((tune - semis) * 100);
   const setTune = (st: number, ct: number) => update(layer.id, { tune: Math.max(-24, Math.min(24, st + ct / 100)) });
-  const changed = tune !== 0 || (layer.tone ?? 0) !== 0 || (layer.punch ?? 0) !== 0;
+  const changed = tune !== 0 || [layer.tone, layer.punch, layer.echo, layer.space].some((v) => (v ?? 0) !== 0);
+  const echoIdx = Math.max(0, ECHO_TIMES.indexOf((layer.echoTime ?? 3) as (typeof ECHO_TIMES)[number]));
   return (
     <div className="mt-5 rounded-xl border border-line-soft bg-bg-2 p-3">
       <div className="mb-2 flex items-center gap-2">
-        <h3 className="text-[12px] font-medium text-ink-3">Pitch &amp; tone</h3>
+        <h3 className="text-[12px] font-medium text-ink-3">Pitch, tone &amp; space</h3>
         <div className="ml-auto flex items-center gap-1">
           <Button size="sm" onClick={() => setTune(Math.max(-24, semis - 12), cents)} title="One octave down" disabled={semis <= -24}>
             −8va
@@ -229,7 +232,7 @@ function LayerFinish({ layer, color }: { layer: Layer; color: string }) {
             +8va
           </Button>
           {changed && (
-            <Button size="sm" onClick={() => update(layer.id, { tune: 0, tone: 0, punch: 0 })} title="Back to the sound as written">
+            <Button size="sm" onClick={() => update(layer.id, { tune: 0, tone: 0, punch: 0, echo: 0, space: 0 })} title="Back to the sound as written">
               Reset
             </Button>
           )}
@@ -282,10 +285,42 @@ function LayerFinish({ layer, color }: { layer: Layer; color: string }) {
           format={(v) => (Math.abs(v) < 0.02 ? "as is" : v < 0 ? `soft ${Math.round(-v * 100)}` : `hard ${Math.round(v * 100)}`)}
           color={color}
         />
+        <Knob
+          label="Echo"
+          value={layer.echo ?? 0}
+          min={0}
+          max={1}
+          defaultValue={0}
+          onChange={(v) => update(layer.id, { echo: v < 0.02 ? 0 : v })}
+          format={(v) => (v < 0.02 ? "off" : `${Math.round(v * 100)}%`)}
+          color={color}
+        />
+        <Knob
+          label="Echo time"
+          value={echoIdx}
+          min={0}
+          max={ECHO_TIMES.length - 1}
+          step={1}
+          defaultValue={2}
+          onChange={(v) => update(layer.id, { echoTime: ECHO_TIMES[Math.round(v)] })}
+          format={(v) => ECHO_LABELS[Math.round(v)]}
+          color={color}
+        />
+        <Knob
+          label="Space"
+          value={layer.space ?? 0}
+          min={0}
+          max={1}
+          defaultValue={0}
+          onChange={(v) => update(layer.id, { space: v < 0.02 ? 0 : v })}
+          format={(v) => (v < 0.02 ? "dry" : v < 0.35 ? `room ${Math.round(v * 100)}` : v < 0.7 ? `hall ${Math.round(v * 100)}` : `huge ${Math.round(v * 100)}`)}
+          color={color}
+        />
       </div>
       <p className="mt-2 text-[12px] leading-relaxed text-ink-3">
         Transpose plays the same math faster or slower inside each hit, like a sampler: rhythm stays put, tails get shorter as
-        you go up. Tone darkens or thins the sound, Punch softens or sharpens every hit.
+        you go up. Tone darkens or thins the sound, Punch softens or sharpens every hit. Echo repeats it in time with the
+        tempo (3/16 is the classic dub-techno echo), Space puts it in a room. Both wrap round the loop, and the lows stay dry.
       </p>
     </div>
   );

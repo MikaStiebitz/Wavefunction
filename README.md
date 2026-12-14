@@ -42,11 +42,12 @@ You don't need to write math to use it. The **Sound Designer** gives you instrum
   <img src="docs/assets/songs.svg" alt="Four songs drawn as energy curves over their sections: Warehouse Pressure, Boss Battle, Pixel Quest and Tape Afternoon." width="100%">
 </p>
 
-27 complete pieces, written entirely as formulas, that build up, break down and come back: intros, builds, drops, breakdowns, boss phases, verses and outros. Up to 15 parts each, two to four minutes long.
+31 complete pieces, written entirely as formulas, that build up, break down and come back: intros, builds, drops, breakdowns, boss phases, verses and outros. Up to 15 parts each, two to four minutes long.
 
 | | |
 | --- | --- |
-| **Club** | Warehouse techno, trance, deep house, liquid drum & bass, synthwave, peak-time, halftime, breakbeat |
+| **Techno** | Hard techno at 150 BPM, peak-time, hypnotic, acid, warehouse and a peak-time rave: distorted kicks, rumble, 303 lines, dub chords into echo, sweeps and downlifters |
+| **Club** | Trance, deep house, liquid drum & bass, synthwave, halftime, breakbeat |
 | **Game** | Overworld theme, boss battle, dungeon, racer, cozy village, space shooter, title screen |
 | **Lo-fi** | Seven slow, dusty tracks with seventh chords, electric piano, tape hiss and rain, plus a **generator** that writes a new one every time you press it |
 | **Background** | Ambient, focus, café, tension bed for trailers, an endless drone |
@@ -143,11 +144,12 @@ WAV files go to `./sfx-out` unless you pass `out_dir` or set `WAVEFUNCTION_OUT`.
 | Studio | Two decks with up to 8 layers each, mute/solo, volume, 3-band EQ with kill, bipolar HP/LP filter, crossfader with 4-bar glides, drum level, master compressor and limiter |
 | DJ console | The default centre view: two platters whose rings show every layer's waveform (spin one to sweep that deck's filter), a club-style mixer with High/Mid/Low/Filter knobs, channel faders and meters, and eight pads per deck to mute or solo layers. Switch to the channel rack or the 3D formula space any time |
 | Channel rack | Every step pattern of both decks in one grid, FL-style: paint steps, fill every 2/4/8 steps, shift, randomise, clear. Tap tempo (T) sits next to the BPM |
-| Sound Designer | 15 instruments (kick, snare, clap, hat, tom, rim, cymbal, perc, bass, 808, lead, pluck, chord, pad, sampler), a drum grid, a piano roll, velocity, swing and macro knobs. Drums come in six feels: punchy, soft, muted, deep, tight, dusty. Writes plain formula text |
-| Pitch & tone | Every layer can be transposed ±24 semitones with fine tune in cents, made darker or thinner, and given softer or harder hits. Transpose renders the same math with time and tempo scaled together, so the rhythm never moves |
+| Sound Designer | 15 instruments (kick, snare, clap, hat, tom, rim, cymbal, perc, bass, 808, lead, pluck, chord, pad, sampler), a drum grid, a piano roll, velocity, swing and macro knobs. Drums come in seven feels: punchy, soft, muted, deep, tight, dusty, hard. Writes plain formula text |
+| Pitch, tone & space | Every layer can be transposed ±24 semitones with fine tune in cents, made darker or thinner, given softer or harder hits, a tempo-synced echo (1/16 to 1/2, dotted 3/16 for dub techno) and a reverb. Transpose renders the same math with time and tempo scaled together, so the rhythm never moves. Echo and reverb tails wrap round the loop |
+| Techno kit | A 303-style acid line written as Fourier partials through a resonant filter, with accents and slides and cut/res/envmod knobs, a rumble, a hard kick, open hat, clap in a room, dub chord, hypnotic bleep, industrial hit, noise sweep and downlifter |
 | Song mode | A clip timeline per layer with a sections lane (click a section to jump), draw, move, Alt-drag to copy, resize, fade in and out. Sketch an arrangement from your decks, export the song as WAV |
 | Vocals | 17 vocal sounds (sung notes, chops, phrases, a crowd choir, shouts) from Freesound, all CC0: free for commercial use, no credit needed. They load as sampler layers you can play from the piano roll. Sources in [public/vocals/CREDITS.md](public/vocals/CREDITS.md) |
-| Songs | 27 arranged songs in four categories, a lo-fi generator, structure previews you can click into |
+| Songs | 31 arranged songs in five categories, a lo-fi generator, structure previews you can click into |
 | Your sounds | Drop audio files on a deck or record from the microphone. Samples are stored in IndexedDB and played with `smp(slot, t)` |
 | Hum it | Hum a melody; pitch detection turns it into notes in the piano roll |
 | Library | Search, categories, preview before adding, drag sounds onto decks or the timeline |

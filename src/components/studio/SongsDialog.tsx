@@ -1,6 +1,6 @@
 "use client";
 
-import { Coffee, Dices, Disc3, FolderOpen, Gamepad2, Headphones, Search, X } from "lucide-react";
+import { AudioWaveform, Coffee, Dices, Disc3, FolderOpen, Gamepad2, Headphones, Search, X } from "lucide-react";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { songPlayer, useSongPlayer } from "@/lib/audio/songPlayer";
 import { generateLofi } from "@/lib/lofi";
@@ -11,6 +11,7 @@ import { Button, Segmented } from "../ui/primitives";
 import { useDialog } from "./Dialogs";
 
 const ICONS: Record<SongCategory, ReactNode> = {
+  Techno: <AudioWaveform size={16} />,
   Club: <Disc3 size={16} />,
   Game: <Gamepad2 size={16} />,
   "Lo-fi": <Coffee size={16} />,

@@ -389,7 +389,7 @@ export function randomize(raw: DesignerConfig): DesignerConfig {
 /* Drum characters                                                     */
 /* ------------------------------------------------------------------ */
 
-export type DrumCharacter = "punchy" | "soft" | "muted" | "deep" | "tight" | "dusty";
+export type DrumCharacter = "punchy" | "soft" | "muted" | "deep" | "tight" | "dusty" | "hard";
 
 export const DRUM_CHARACTERS: { id: DrumCharacter; label: string; hint: string; finish: { tone: number; punch: number } }[] = [
   { id: "punchy", label: "Punchy", hint: "The full, club-ready hit", finish: { tone: 0, punch: 0 } },
@@ -398,6 +398,7 @@ export const DRUM_CHARACTERS: { id: DrumCharacter; label: string; hint: string; 
   { id: "deep", label: "Deep", hint: "Lower and longer", finish: { tone: -0.1, punch: 0 } },
   { id: "tight", label: "Tight", hint: "Short and snappy", finish: { tone: 0, punch: 0.25 } },
   { id: "dusty", label: "Dusty", hint: "Saturated and grainy, lo-fi", finish: { tone: -0.35, punch: -0.25 } },
+  { id: "hard", label: "Hard", hint: "Distorted and loud, for hard techno", finish: { tone: 0, punch: 0.35 } },
 ];
 
 /**
@@ -442,6 +443,15 @@ export function withCharacter(raw: DesignerConfig, ch: DrumCharacter): DesignerC
         noise: tonal ? Math.min(1, d.noise + 0.12) : d.noise,
         drive: 0.55,
         level: d.level * 0.62,
+      };
+    case "hard":
+      return {
+        ...base,
+        drop: d.drop * (kick ? 1.5 : 1.1),
+        dropSpeed: d.dropSpeed * 1.25,
+        decay: d.decay * (kick ? 0.75 : 0.9),
+        drive: 1,
+        level: Math.min(1, d.level * 1.02),
       };
   }
 }

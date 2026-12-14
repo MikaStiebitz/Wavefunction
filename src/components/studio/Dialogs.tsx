@@ -34,7 +34,7 @@ export function useDialog(open: boolean, onClose: () => void) {
 }
 
 type Tab = "All" | Preset["group"] | "Vocals" | "Your sounds";
-const TABS: Tab[] = ["All", "Drums", "Bass & Lead", "Atmosphere", "Math lab", "Vocals", "Your sounds"];
+const TABS: Tab[] = ["All", "Drums", "Bass & Lead", "Atmosphere", "Techno", "Math lab", "Vocals", "Your sounds"];
 
 /** Rough waveform of a formula, rendered cheaply on the main thread. */
 function thumb(formula: string, params: Record<string, number>, bars: number): number[] | null {
