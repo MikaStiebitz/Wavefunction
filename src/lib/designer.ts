@@ -50,6 +50,8 @@ export interface DesignerConfig {
   sample: number;
   start: number;
   reverse: boolean;
+  /** Drum character last picked (see DRUM_CHARACTERS); just a label. */
+  character?: DrumCharacter;
 }
 
 export const INSTRUMENTS: { id: Instrument; label: string; melodic: boolean; group: "Drums" | "Tonal" }[] = [
@@ -381,4 +383,65 @@ export function randomize(raw: DesignerConfig): DesignerConfig {
     fm: c.wave === "fm" ? jitter(c.fm || 1, 0.6, 0, 10) : c.fm,
     ratio: c.wave === "fm" ? [0.5, 1, 1.5, 2, 3, 1.41][Math.floor(r() * 6)] : c.ratio,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Drum characters                                                     */
+/* ------------------------------------------------------------------ */
+
+export type DrumCharacter = "punchy" | "soft" | "muted" | "deep" | "tight" | "dusty";
+
+export const DRUM_CHARACTERS: { id: DrumCharacter; label: string; hint: string; finish: { tone: number; punch: number } }[] = [
+  { id: "punchy", label: "Punchy", hint: "The full, club-ready hit", finish: { tone: 0, punch: 0 } },
+  { id: "soft", label: "Soft", hint: "Rounder attack, quieter, sits back in the mix", finish: { tone: -0.25, punch: -0.55 } },
+  { id: "muted", label: "Muted", hint: "Short and muffled, like a hand on the skin", finish: { tone: -0.45, punch: -0.35 } },
+  { id: "deep", label: "Deep", hint: "Lower and longer", finish: { tone: -0.1, punch: 0 } },
+  { id: "tight", label: "Tight", hint: "Short and snappy", finish: { tone: 0, punch: 0.25 } },
+  { id: "dusty", label: "Dusty", hint: "Saturated and grainy, lo-fi", finish: { tone: -0.35, punch: -0.25 } },
+];
+
+/**
+ * A drum instrument with a different character. Starts from the instrument's
+ * defaults for the sound and keeps the pattern (steps, velocities, swing).
+ */
+export function withCharacter(raw: DesignerConfig, ch: DrumCharacter): DesignerConfig {
+  const c = normalizeDesigner(raw);
+  const d = DESIGNER_DEFAULTS[c.instrument];
+  const kick = c.instrument === "kick";
+  const tonal = d.wave !== "noise";
+  const base: DesignerConfig = {
+    ...c,
+    wave: d.wave, root: d.root, drop: d.drop, dropSpeed: d.dropSpeed, attack: d.attack, decay: d.decay,
+    noise: d.noise, fm: d.fm, ratio: d.ratio, drive: d.drive, level: d.level, character: ch,
+  };
+  switch (ch) {
+    case "punchy":
+      return { ...base, drive: Math.min(1, d.drive + 0.1) };
+    case "soft":
+      return {
+        ...base,
+        attack: Math.max(d.attack, kick ? 0.004 : 0.003),
+        drop: d.drop * (kick ? 0.5 : 0.7),
+        dropSpeed: d.dropSpeed * 0.75,
+        decay: d.decay * 1.15,
+        drive: 0,
+        noise: tonal ? d.noise * 0.75 : d.noise,
+        level: d.level * 0.62,
+      };
+    case "muted":
+      return { ...base, attack: Math.max(d.attack, 0.002), drop: d.drop * 0.4, decay: d.decay * 1.9, drive: 0, level: d.level * 0.55 };
+    case "deep":
+      return { ...base, root: d.root - (kick ? 3 : 5), drop: d.drop * 0.8, dropSpeed: d.dropSpeed * 0.6, decay: d.decay * 0.6, drive: d.drive * 0.6, level: d.level * 0.85 };
+    case "tight":
+      return { ...base, decay: d.decay * 1.7, dropSpeed: d.dropSpeed * 1.6, level: d.level * 0.85 };
+    case "dusty":
+      return {
+        ...base,
+        drop: d.drop * 0.6,
+        decay: d.decay * 1.1,
+        noise: tonal ? Math.min(1, d.noise + 0.12) : d.noise,
+        drive: 0.55,
+        level: d.level * 0.62,
+      };
+  }
 }

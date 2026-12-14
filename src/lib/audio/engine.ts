@@ -11,9 +11,10 @@
  *                                                                                         ├→ master → comp → out
  */
 import { compile } from "../math/parser";
-import { clipActive, isDrumLayer, type Deck, type DeckId, type Layer, type Project } from "../project";
+import { clipLevel, isDrumLayer, tuneRatio, type Deck, type DeckId, type Layer, type Project, type Song } from "../project";
 import { renderer } from "./renderer";
 import { sampleBank } from "./samples";
+import { needsShape, shapeLoop } from "./shape";
 
 export const SAMPLE_RATE = 48000;
 
@@ -127,6 +128,21 @@ export function barSamples(bpm: number, sr = SAMPLE_RATE) {
   return Math.round((sr * 240) / bpm);
 }
 
+/** Gate points per bar for song-mode fades (≈8 ms apart at 124 bpm). */
+const GATE_RES = 256;
+
+/**
+ * Song-mode gate values from bar position `from` to `to` (inclusive ends).
+ * Loop mode or no song: always 1.
+ */
+function gateCurve(song: Song | null, layerId: string, from: number, to: number, points: number) {
+  const out = new Float32Array(points);
+  for (let k = 0; k < points; k++) {
+    out[k] = song ? clipLevel(song, layerId, from + ((to - from) * k) / (points - 1)) : 1;
+  }
+  return out;
+}
+
 /* ------------------------------------------------------------------ */
 /* Realtime engine                                                     */
 /* ------------------------------------------------------------------ */
@@ -138,6 +154,9 @@ interface LayerRuntime {
   pendingKey: string | null;
   error: string | null;
   data: Float32Array | null;
+  /** the loop as rendered, before Tone and Punch */
+  raw: Float32Array | null;
+  shapeKey: string;
   buffer: AudioBuffer | null;
   gain: GainNode | null;
   /** song-mode gate: 1 inside a clip, 0 outside */
@@ -145,6 +164,8 @@ interface LayerRuntime {
   pan: StereoPannerNode | null;
   src: AudioBufferSourceNode | null;
   srcGain: GainNode | null;
+  /** last scheduled song-gate value */
+  gate: number;
 }
 
 type Listener = () => void;
@@ -253,7 +274,7 @@ class Engine {
         if (!rt) {
           rt = {
             id: layer.id, deck: deckId, key: null, pendingKey: null, error: null,
-            data: null, buffer: null, gain: null, song: null, pan: null, src: null, srcGain: null,
+            data: null, raw: null, shapeKey: "", buffer: null, gain: null, song: null, pan: null, src: null, srcGain: null, gate: 1,
           };
           this.layers.set(layer.id, rt);
         }
@@ -294,10 +315,19 @@ class Engine {
     const params = paramValues(layer);
     const length = layer.bars * barSamples(bpm);
     const usesSamples = compiled.code.includes("H.smp");
-    const key = `${compiled.code}|${JSON.stringify(params)}|${length}|${bpm}${usesSamples ? `|s${sampleBank.version}` : ""}`;
+    // Tune renders the same math with time and tempo scaled together: every
+    // frequency moves by r while bars stay exactly as long (sampler-style pitch).
+    const r = tuneRatio(layer);
+    const key = `${compiled.code}|${JSON.stringify(params)}|${length}|${bpm}|${r}${usesSamples ? `|s${sampleBank.version}` : ""}`;
+    const shape = { tone: layer.tone ?? 0, punch: layer.punch ?? 0 };
+    const shapeKey = `${shape.tone}|${shape.punch}`;
+    if (key === rt.key && rt.raw && shapeKey !== rt.shapeKey) {
+      this.applyShape(rt, rt.raw, shape, shapeKey);
+      return;
+    }
     if (key === rt.key || key === rt.pendingKey) return;
     rt.pendingKey = key;
-    renderer().request(rt.id, { code: compiled.code, params, bpm, sr: SAMPLE_RATE, length }, (res) => {
+    renderer().request(rt.id, { code: compiled.code, params, bpm: bpm / r, sr: SAMPLE_RATE / r, length }, (res) => {
       if (!this.layers.has(rt.id) || rt.pendingKey !== key) return;
       rt.pendingKey = null;
       if (res.error || !res.data) {
@@ -307,13 +337,23 @@ class Engine {
       }
       rt.error = null;
       rt.key = key;
-      rt.data = res.data;
-      waveBus.set(rt.id, res.data);
-      if (this.ctx) {
-        rt.buffer = this.toBuffer(res.data);
-        if (this.playing) this.swapSource(rt);
-      }
+      rt.raw = res.data;
+      // read the latest Tone/Punch: they may have moved while this rendered
+      const now = this.project && [...this.project.decks.A.layers, ...this.project.decks.B.layers].find((l) => l.id === rt.id);
+      const sh = now ? { tone: now.tone ?? 0, punch: now.punch ?? 0 } : shape;
+      this.applyShape(rt, res.data, sh, `${sh.tone}|${sh.punch}`);
     });
+  }
+
+  private applyShape(rt: LayerRuntime, raw: Float32Array, shape: { tone: number; punch: number }, shapeKey: string) {
+    const data = needsShape(shape) ? shapeLoop(raw, SAMPLE_RATE, shape) : raw;
+    rt.shapeKey = shapeKey;
+    rt.data = data;
+    waveBus.set(rt.id, data);
+    if (this.ctx) {
+      rt.buffer = this.toBuffer(data);
+      if (this.playing) this.swapSource(rt);
+    }
   }
 
   private toBuffer(data: Float32Array) {
@@ -432,39 +472,68 @@ class Engine {
     return (this.beat() / 4) % song.bars;
   }
 
+  /** Song for gating, or null in loop mode (everything plays). */
+  private gateSong(): Song | null {
+    return this.songOn() ? this.project!.song! : null;
+  }
+
   /** Set every layer's song gate for "now", then let the scheduler take over. */
   private refreshSongGates(at?: number) {
     const ctx = this.ctx;
     if (!ctx || !this.project) return;
     const t = at ?? ctx.currentTime;
-    const on = this.songOn();
-    const bar = this.playing ? this.songBarAt(t) : this.pendingStartBar;
+    const song = this.gateSong();
+    const barDur = 240 / this.bpm;
     for (const rt of this.layers.values()) {
       if (!rt.song) continue;
-      const v = !on || clipActive(this.project.song, rt.id, bar) ? 1 : 0;
-      rt.song.gain.cancelScheduledValues(t);
-      rt.song.gain.setTargetAtTime(v, t, 0.008);
+      const g = rt.song.gain;
+      g.cancelScheduledValues(t);
+      if (!this.playing || !song) {
+        const v = song ? clipLevel(song, rt.id, this.pendingStartBar) : 1;
+        g.setTargetAtTime(v, t, 0.008);
+        rt.gate = v;
+        continue;
+      }
+      // the rest of the current bar, fades included
+      const pos = (t - this.startTime) / barDur;
+      const barEnd = Math.floor(pos + 1e-6) + 1;
+      const from = t + 0.004;
+      const dur = this.startTime + barEnd * barDur - 0.001 - from;
+      const points = Math.max(2, Math.ceil(GATE_RES * (barEnd - pos)));
+      const curve = gateCurve(song, rt.id, pos, barEnd, points);
+      try {
+        if (dur > 0.005) g.setValueCurveAtTime(curve, from, dur);
+        else g.setTargetAtTime(curve[points - 1], t, 0.004);
+      } catch {
+        g.setTargetAtTime(curve[points - 1], t, 0.004);
+      }
+      rt.gate = curve[points - 1];
     }
-    this.scheduledBar = this.playing ? Math.floor((t - this.startTime) / (240 / this.bpm)) : -1;
+    this.scheduledBar = this.playing ? Math.floor((t - this.startTime) / barDur + 1e-6) : -1;
   }
 
-  /** Lookahead scheduler: set clip gates exactly on upcoming bar lines. */
+  /** Lookahead scheduler: write each upcoming bar's gate curve (clip edges and fades). */
   private scheduleSong() {
     const ctx = this.ctx;
     if (!ctx || !this.playing || !this.project) return;
     const barDur = 240 / this.bpm;
-    const horizon = ctx.currentTime + 0.25;
-    const song = this.project.song;
-    const on = this.songOn();
+    const horizon = ctx.currentTime + 0.3;
+    const song = this.gateSong();
     let next = this.scheduledBar + 1;
     while (this.startTime + next * barDur < horizon) {
       const when = this.startTime + next * barDur;
-      if (when >= ctx.currentTime && song) {
-        const bar = ((next % song.bars) + song.bars) % song.bars;
+      if (when >= ctx.currentTime) {
         for (const rt of this.layers.values()) {
           if (!rt.song) continue;
-          const v = !on || clipActive(song, rt.id, bar) ? 1 : 0;
-          rt.song.gain.setTargetAtTime(v, when - 0.004, 0.004);
+          const curve = gateCurve(song, rt.id, next, next + 1, GATE_RES + 1);
+          // a bar that just holds the current level needs no automation
+          if (curve.every((v) => Math.abs(v - rt.gate) < 1e-4)) continue;
+          try {
+            rt.song.gain.setValueCurveAtTime(curve, when, barDur - 0.001);
+          } catch {
+            rt.song.gain.setTargetAtTime(curve[GATE_RES], when, 0.004);
+          }
+          rt.gate = curve[GATE_RES];
         }
       }
       this.scheduledBar = next;
@@ -591,11 +660,8 @@ class Engine {
         const g = ctx.createGain();
         const level = layerGainValue(layer, soloA, project.drums ?? 1);
         if (song) {
-          g.gain.setValueAtTime(0, 0);
-          for (let b = 0; b < song.bars; b++) {
-            const v = clipActive(song, layer.id, b) ? level : 0;
-            g.gain.setTargetAtTime(v, Math.max(0, b * barDur - 0.004), 0.004);
-          }
+          const curve = gateCurve(song, layer.id, 0, song.bars, song.bars * GATE_RES + 1).map((v) => v * level);
+          g.gain.setValueCurveAtTime(curve, 0, song.bars * barDur - 0.001);
         } else {
           g.gain.value = level;
         }

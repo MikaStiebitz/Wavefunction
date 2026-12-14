@@ -12,11 +12,12 @@
  *   melodic 0-9 a b c = semitones above the root, - = hold, . = rest
  */
 import { barsForRate, designerFormula, normalizeDesigner, type DesignerConfig, type Instrument } from "./designer";
+import { needsShape, shapeLoop } from "./audio/shape";
 import { compile, makeRenderer } from "./math/parser";
 import { presetById, syncParams } from "./presets";
 import { LOFI_SONGS, makeLofi } from "./lofi";
 import { arp, bass, COZY, dusty, keys, softBass, DARK, DEEP, DRONE, EPIC, HERO, HOVER, melody, pad, POP, RISER, SAD, stab, VINYL, WIND, wobble } from "./sounds";
-import { clipActive, isDrumLayer, uid, type Clip, type DeckId, type Layer, type Project, type SongSection } from "./project";
+import { clipActive, clipLevel, isDrumLayer, tuneRatio, uid, type Clip, type DeckId, type Layer, type Project, type SongSection } from "./project";
 
 export type SongCategory = "Club" | "Game" | "Lo-fi" | "Background";
 
@@ -224,10 +225,14 @@ export function mixSong(p: Project, sr: number, fromBar = 0, bars = p.song?.bars
     if (!active) continue;
     const c = compile(l.formula);
     if (!c.ok) continue;
-    const loop = new Float32Array(barLen * l.bars);
-    makeRenderer(c.code)(loop, 0, sr, p.bpm, Object.fromEntries(Object.entries(l.params).map(([k, v]) => [k, v.value])));
+    let loop: Float32Array = new Float32Array(barLen * l.bars);
+    const r = tuneRatio(l);
+    makeRenderer(c.code)(loop, 0, sr / r, p.bpm / r, Object.fromEntries(Object.entries(l.params).map(([k, v]) => [k, v.value])));
+    const shape = { tone: l.tone, punch: l.punch };
+    if (needsShape(shape)) loop = shapeLoop(loop, sr, shape);
     const vol = l.volume * l.volume * (isDrumLayer(l) ? drums : 1);
     if (vol <= 0) continue;
+    const fades = p.song?.clips[l.id]?.some((x) => x.fadeIn || x.fadeOut);
     let g = 0;
     for (let b = 0; b < bars; b++) {
       const song = fromBar + b;
@@ -238,7 +243,8 @@ export function mixSong(p: Project, sr: number, fromBar = 0, bars = p.song?.bars
       }
       const loopOffset = (song % l.bars) * barLen;
       for (let i = 0; i < barLen; i++) {
-        g += (target - g) * ramp;
+        const want = fades && target ? clipLevel(p.song, l.id, song + i / barLen) : target;
+        g += (want - g) * ramp;
         out[b * barLen + i] += loop[loopOffset + i] * g * vol;
       }
     }

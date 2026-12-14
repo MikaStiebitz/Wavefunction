@@ -16,12 +16,16 @@ const ROW_H = 40;
 type Drag =
   | { kind: "create"; layer: string; from: number; base: Clip[] }
   | { kind: "move"; layer: string; index: number; grab: number; copy: boolean; base: Clip[] }
-  | { kind: "resize"; layer: string; index: number; base: Clip[] };
+  | { kind: "resize"; layer: string; index: number; base: Clip[] }
+  | { kind: "fade"; side: "in" | "out"; layer: string; index: number; base: Clip[] };
+
+/** Fade handles sit in the top strip of a clip. */
+const FADE_ZONE = 13;
 
 /**
  * Song builder: one row per layer, clips snapped to bars. Draw to create,
- * drag to move (Alt copies), pull the right edge to resize, double-click or
- * press Delete to remove. Library sounds and deck layers can be dropped in.
+ * drag to move (Alt copies), pull the right edge to resize, pull the dots in
+ * the top corners to fade in and out, double-click or press Delete to remove. Library sounds and deck layers can be dropped in.
  */
 export function Arrangement() {
   const song = useStudio((s) => s.project.song);
@@ -98,8 +102,18 @@ export function Arrangement() {
     if (hit >= 0) {
       const c = base[hit];
       const r = el.getBoundingClientRect();
-      const xIn = e.clientX - r.left - (c.start + c.len) * cell;
+      const x = e.clientX - r.left;
+      const xIn = x - (c.start + c.len) * cell;
       setPicked({ layer: layerId, index: hit });
+      if (e.clientY - r.top < FADE_ZONE + 2) {
+        const inX = (c.start + (c.fadeIn ?? 0) / 4) * cell;
+        const outX = (c.start + c.len - (c.fadeOut ?? 0) / 4) * cell;
+        const side = Math.abs(x - inX) <= Math.abs(x - outX) ? "in" : "out";
+        if (Math.min(Math.abs(x - inX), Math.abs(x - outX)) < 14) {
+          drag.current = { kind: "fade", side, layer: layerId, index: hit, base };
+          return;
+        }
+      }
       drag.current = xIn > -8 ? { kind: "resize", layer: layerId, index: hit, base } : { kind: "move", layer: layerId, index: hit, grab: bar - c.start, copy: e.altKey, base };
       return;
     }
@@ -111,6 +125,17 @@ export function Arrangement() {
   const onTrackMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d) return;
+    if (d.kind === "fade") {
+      const c = d.base[d.index];
+      const r = e.currentTarget.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      // half-beat steps
+      const beats = Math.round(((d.side === "in" ? x - c.start * cell : (c.start + c.len) * cell - x) / (cell / 4)) * 2) / 2;
+      const max = c.len * 4 - (d.side === "in" ? (c.fadeOut ?? 0) : (c.fadeIn ?? 0));
+      const v = Math.max(0, Math.min(max, beats));
+      setClips(d.layer, d.base.map((x2, i) => (i === d.index ? { ...x2, [d.side === "in" ? "fadeIn" : "fadeOut"]: v } : x2)));
+      return;
+    }
     const bar = barAt(e.clientX, e.currentTarget);
     if (d.kind === "create") {
       const start = Math.min(d.from, bar);
@@ -123,7 +148,7 @@ export function Arrangement() {
       const c = d.base[d.index];
       const start = Math.max(0, Math.min(bars - c.len, bar - d.grab));
       const rest = d.copy ? d.base : d.base.filter((_, i) => i !== d.index);
-      setClips(d.layer, [...rest, { start, len: c.len }]);
+      setClips(d.layer, [...rest, { ...c, start }]);
     }
   };
 
@@ -138,6 +163,15 @@ export function Arrangement() {
       list.filter((_, i) => i !== index),
     );
     setPicked(null);
+  };
+
+  const pickedClip = picked ? song?.clips[picked.layer]?.[picked.index] : undefined;
+  const setFade = (layerId: string, index: number, side: "fadeIn" | "fadeOut", v: number) => {
+    const list = song?.clips[layerId] ?? [];
+    setClips(
+      layerId,
+      list.map((c, i) => (i === index ? { ...c, [side]: v } : c)),
+    );
   };
 
   const dragOver = (e: React.DragEvent, row: string) => {
@@ -165,6 +199,23 @@ export function Arrangement() {
           onChange={setSongBars}
         />
         <span className="text-[12px] text-ink-3">bars</span>
+        {pickedClip && picked && (
+          <div className="flex items-center gap-2 rounded-lg border border-line-soft bg-bg-2 py-0.5 pl-2.5 pr-1" role="group" aria-label="Fades of the selected clip">
+            <span className="text-[12px] text-ink-3">Fade</span>
+            <BeatStepper
+              label="Fade in"
+              value={pickedClip.fadeIn ?? 0}
+              max={pickedClip.len * 4 - (pickedClip.fadeOut ?? 0)}
+              onChange={(v) => setFade(picked.layer, picked.index, "fadeIn", v)}
+            />
+            <BeatStepper
+              label="Fade out"
+              value={pickedClip.fadeOut ?? 0}
+              max={pickedClip.len * 4 - (pickedClip.fadeIn ?? 0)}
+              onChange={(v) => setFade(picked.layer, picked.index, "fadeOut", v)}
+            />
+          </div>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <Button
             size="sm"
@@ -299,12 +350,16 @@ export function Arrangement() {
                 >
                   {clips.map((c, i) => {
                     const isPicked = picked?.layer === l.id && picked.index === i;
+                    const w = c.len * cell - 2;
+                    const fi = ((c.fadeIn ?? 0) / 4) * cell;
+                    const fo = ((c.fadeOut ?? 0) / 4) * cell;
+                    const h = ROW_H - 8;
                     return (
                       <div
                         key={`${c.start}-${i}`}
                         onDoubleClick={() => deleteClip(l.id, i)}
-                        title="Drag to move · Alt-drag to copy · drag the right edge to resize · double-click to delete"
-                        className={`absolute top-1 bottom-1 cursor-grab overflow-hidden rounded-md active:cursor-grabbing ${isPicked ? "ring-2 ring-ink" : ""}`}
+                        title="Drag to move · Alt-drag to copy · drag the right edge to resize · drag the top corner dots to fade · double-click to delete"
+                        className={`group/clip absolute top-1 bottom-1 cursor-grab overflow-hidden rounded-md active:cursor-grabbing ${isPicked ? "ring-2 ring-ink" : ""}`}
                         style={{
                           left: c.start * cell + 1,
                           width: c.len * cell - 2,
@@ -315,7 +370,31 @@ export function Arrangement() {
                         <span className="pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 truncate text-[11px] font-medium text-ink" style={{ maxWidth: "calc(100% - 14px)" }}>
                           {c.len * cell > 56 ? l.name : ""}
                         </span>
-                        <span className="absolute inset-y-1.5 right-1 w-1 cursor-ew-resize rounded-full bg-ink/40" />
+                        <span className="absolute bottom-1.5 right-1 top-4 w-1 cursor-ew-resize rounded-full bg-ink/40" />
+                        {(fi > 0 || fo > 0) && (
+                          <svg aria-hidden className="pointer-events-none absolute inset-0" width={w} height={h}>
+                            {fi > 0 && <path d={`M0 ${h} L${fi} 0 L0 0 Z`} fill="var(--bg)" opacity={0.55} />}
+                            {fo > 0 && <path d={`M${w} ${h} L${w - fo} 0 L${w} 0 Z`} fill="var(--bg)" opacity={0.55} />}
+                            {fi > 0 && <line x1={0} y1={h} x2={fi} y2={0} stroke={color} strokeWidth={1.5} />}
+                            {fo > 0 && <line x1={w} y1={h} x2={w - fo} y2={0} stroke={color} strokeWidth={1.5} />}
+                          </svg>
+                        )}
+                        {w > 22 && (
+                          <>
+                            <span
+                              className={`absolute top-0.5 h-2.5 w-2.5 -translate-x-1/2 cursor-col-resize rounded-full border border-bg bg-ink transition-opacity ${
+                                isPicked || fi > 0 ? "opacity-100" : "opacity-0 group-hover/clip:opacity-80"
+                              }`}
+                              style={{ left: Math.max(5, Math.min(w - 5, fi)) }}
+                            />
+                            <span
+                              className={`absolute top-0.5 h-2.5 w-2.5 translate-x-1/2 cursor-col-resize rounded-full border border-bg bg-ink transition-opacity ${
+                                isPicked || fo > 0 ? "opacity-100" : "opacity-0 group-hover/clip:opacity-80"
+                              }`}
+                              style={{ right: Math.max(5, Math.min(w - 5, fo)) }}
+                            />
+                          </>
+                        )}
                       </div>
                     );
                   })}
@@ -345,5 +424,25 @@ export function Arrangement() {
       </div>
       {!rows.length && <p className="px-4 py-6 text-center text-[13px] text-ink-3">Add layers to the decks, then arrange them here.</p>}
     </section>
+  );
+}
+
+/** − value + in beats, for the selected clip's fades. */
+function BeatStepper({ label, value, max, onChange }: { label: string; value: number; max: number; onChange: (v: number) => void }) {
+  const step = (d: number) => onChange(Math.max(0, Math.min(max, value + d)));
+  const text = value === 0 ? "off" : value % 4 === 0 ? `${value / 4} bar${value === 4 ? "" : "s"}` : `${value} beat${value === 1 ? "" : "s"}`;
+  return (
+    <div className="flex items-center" role="group" aria-label={label}>
+      <span className="mr-1 text-[11.5px] text-ink-3">{label === "Fade in" ? "in" : "out"}</span>
+      <button type="button" aria-label={`${label} shorter`} className="h-7 w-6 cursor-pointer text-ink-3 hover:text-ink disabled:opacity-40" disabled={value <= 0} onClick={() => step(-1)}>
+        −
+      </button>
+      <span className="num w-[4.2rem] text-center text-[12px] text-ink" aria-live="polite">
+        {text}
+      </span>
+      <button type="button" aria-label={`${label} longer`} className="h-7 w-6 cursor-pointer text-ink-3 hover:text-ink disabled:opacity-40" disabled={value >= max} onClick={() => step(1)}>
+        +
+      </button>
+    </div>
   );
 }

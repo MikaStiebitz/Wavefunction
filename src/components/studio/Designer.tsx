@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { engine } from "@/lib/audio/engine";
 import {
   DESIGNER_DEFAULTS,
+  DRUM_CHARACTERS,
   freshConfig,
   INSTRUMENTS,
   isMelodic,
@@ -13,6 +14,7 @@ import {
   noteSpan,
   randomize,
   WAVES,
+  withCharacter,
   type DesignerConfig,
   type Rate,
   type Wave,
@@ -29,6 +31,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 export function DesignerPanel({ layer }: { layer: Layer }) {
   const setDesigner = useStudio((s) => s.setDesigner);
+  const updateLayer = useStudio((s) => s.updateLayer);
   const c = normalizeDesigner(layer.designer!);
   const set = (patch: Partial<DesignerConfig>) => setDesigner(layer.id, { ...c, ...patch });
   const melodic = isMelodic(c.instrument);
@@ -69,6 +72,33 @@ export function DesignerPanel({ layer }: { layer: Layer }) {
           </div>
         ))}
       </div>
+
+      {!melodic && (
+        <div role="radiogroup" aria-label="Drum character" className="flex flex-wrap items-center gap-1.5">
+          <span className="w-12 shrink-0 text-[11px] font-medium text-ink-3">Feel</span>
+          {DRUM_CHARACTERS.map((ch) => {
+            const on = c.character === ch.id;
+            return (
+              <button
+                key={ch.id}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                title={ch.hint}
+                onClick={() => {
+                  setDesigner(layer.id, withCharacter(c, ch.id));
+                  updateLayer(layer.id, ch.finish);
+                }}
+                className={`h-7 cursor-pointer rounded-full px-2.5 text-[12.5px] font-medium transition-colors duration-150 ${
+                  on ? "bg-ink text-bg" : "border border-line-soft text-ink-2 hover:bg-panel-hi hover:text-ink"
+                }`}
+              >
+                {ch.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {sampler && <SamplerSource config={c} onChange={set} />}
 

@@ -8,6 +8,8 @@ import { compile } from "@/lib/math/parser";
 import { layerColor, type Layer } from "@/lib/project";
 import { PRESETS } from "@/lib/presets";
 import { layerDeck, selectLayer, useStudio, type EditorTab } from "@/store/studio";
+import { toneCutoff } from "@/lib/audio/shape";
+import { Knob } from "../ui/Knob";
 import { Button, Segmented, Tex } from "../ui/primitives";
 import { DesignerPanel } from "./Designer";
 import { FormulaPanel } from "./FormulaPanel";
@@ -126,6 +128,7 @@ function LayerEditor({ layer, bpm, deck }: { layer: Layer; bpm: number; deck: "A
       <div className="editor-body grid gap-6 p-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-8 lg:p-5">
         <div className="min-w-0">
           {activeTab === "designer" && layer.designer ? <DesignerPanel layer={layer} /> : <FormulaPanel layer={layer} />}
+          <LayerFinish layer={layer} color={color} />
           {layer.designer && activeTab === "designer" && (
             <p className="mt-4 text-[12.5px] text-ink-3">
               Bars follow the step length when the Sound Designer is on. Loop length is {layer.bars}{" "}
@@ -200,6 +203,90 @@ function Preview({
           <span className="text-ink-2">h</span> counts steps since that hit, and the last line is the sound.
         </p>
       )}
+    </div>
+  );
+}
+
+const hz = (f: number) => (f >= 1000 ? `${(f / 1000).toFixed(f >= 10000 ? 0 : 1)}k` : `${Math.round(f)}`);
+
+/** Pitch and finishing that work on any layer, formula or designer. */
+function LayerFinish({ layer, color }: { layer: Layer; color: string }) {
+  const update = useStudio((s) => s.updateLayer);
+  const tune = layer.tune ?? 0;
+  const semis = Math.round(tune);
+  const cents = Math.round((tune - semis) * 100);
+  const setTune = (st: number, ct: number) => update(layer.id, { tune: Math.max(-24, Math.min(24, st + ct / 100)) });
+  const changed = tune !== 0 || (layer.tone ?? 0) !== 0 || (layer.punch ?? 0) !== 0;
+  return (
+    <div className="mt-5 rounded-xl border border-line-soft bg-bg-2 p-3">
+      <div className="mb-2 flex items-center gap-2">
+        <h3 className="text-[12px] font-medium text-ink-3">Pitch &amp; tone</h3>
+        <div className="ml-auto flex items-center gap-1">
+          <Button size="sm" onClick={() => setTune(Math.max(-24, semis - 12), cents)} title="One octave down" disabled={semis <= -24}>
+            −8va
+          </Button>
+          <Button size="sm" onClick={() => setTune(Math.min(24, semis + 12), cents)} title="One octave up" disabled={semis >= 24}>
+            +8va
+          </Button>
+          {changed && (
+            <Button size="sm" onClick={() => update(layer.id, { tune: 0, tone: 0, punch: 0 })} title="Back to the sound as written">
+              Reset
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-x-1 gap-y-3">
+        <Knob
+          label="Transpose"
+          value={semis}
+          min={-24}
+          max={24}
+          step={1}
+          bipolar
+          defaultValue={0}
+          onChange={(v) => setTune(Math.round(v), cents)}
+          format={(v) => (v === 0 ? "0 st" : `${v > 0 ? "+" : ""}${Math.round(v)} st`)}
+          color={color}
+        />
+        <Knob
+          label="Fine"
+          value={cents}
+          min={-50}
+          max={50}
+          step={1}
+          bipolar
+          defaultValue={0}
+          onChange={(v) => setTune(semis, Math.round(v))}
+          format={(v) => `${v > 0 ? "+" : ""}${Math.round(v)} ct`}
+          color={color}
+        />
+        <Knob
+          label="Tone"
+          value={layer.tone ?? 0}
+          min={-1}
+          max={1}
+          bipolar
+          defaultValue={0}
+          onChange={(v) => update(layer.id, { tone: Math.abs(v) < 0.02 ? 0 : v })}
+          format={(v) => (Math.abs(v) < 0.02 ? "open" : v < 0 ? `dark ${hz(toneCutoff(v))}` : `thin ${hz(toneCutoff(v))}`)}
+          color={color}
+        />
+        <Knob
+          label="Punch"
+          value={layer.punch ?? 0}
+          min={-1}
+          max={1}
+          bipolar
+          defaultValue={0}
+          onChange={(v) => update(layer.id, { punch: Math.abs(v) < 0.02 ? 0 : v })}
+          format={(v) => (Math.abs(v) < 0.02 ? "as is" : v < 0 ? `soft ${Math.round(-v * 100)}` : `hard ${Math.round(v * 100)}`)}
+          color={color}
+        />
+      </div>
+      <p className="mt-2 text-[12px] leading-relaxed text-ink-3">
+        Transpose plays the same math faster or slower inside each hit, like a sampler: rhythm stays put, tails get shorter as
+        you go up. Tone darkens or thins the sound, Punch softens or sharpens every hit.
+      </p>
     </div>
   );
 }

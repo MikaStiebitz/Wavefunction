@@ -92,16 +92,29 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 /** Sort, merge overlapping clips and keep them inside the song. */
 export function tidyClips(clips: Clip[], bars: number): Clip[] {
   const sorted = clips
-    .map((c) => ({ start: clamp(Math.round(c.start), 0, bars - 1), len: Math.max(1, Math.round(c.len)) }))
+    .map((c) => ({ ...c, start: clamp(Math.round(c.start), 0, bars - 1), len: Math.max(1, Math.round(c.len)) }))
     .map((c) => ({ ...c, len: Math.min(c.len, bars - c.start) }))
     .sort((a, b) => a.start - b.start);
   const out: Clip[] = [];
   for (const c of sorted) {
     const last = out[out.length - 1];
     if (last && c.start <= last.start + last.len) {
+      // merged clips keep the first fade-in and the fade-out of whichever ends last
+      if (c.start + c.len >= last.start + last.len) last.fadeOut = c.fadeOut;
       last.len = Math.max(last.len, c.start + c.len - last.start);
     } else out.push({ ...c });
   }
+  return out.map(fitFades);
+}
+
+/** Fades are in beats and together never longer than the clip. */
+function fitFades(c: Clip): Clip {
+  const beats = c.len * 4;
+  const fadeIn = clamp(c.fadeIn ?? 0, 0, beats);
+  const fadeOut = clamp(c.fadeOut ?? 0, 0, beats - fadeIn);
+  const out: Clip = { start: c.start, len: c.len };
+  if (fadeIn > 0) out.fadeIn = fadeIn;
+  if (fadeOut > 0) out.fadeOut = fadeOut;
   return out;
 }
 
