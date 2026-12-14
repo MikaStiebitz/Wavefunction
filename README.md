@@ -141,8 +141,10 @@ WAV files go to `./sfx-out` unless you pass `out_dir` or set `WAVEFUNCTION_OUT`.
 | Area | What it does |
 | --- | --- |
 | Studio | Two decks with up to 8 layers each, mute/solo, volume, 3-band EQ with kill, bipolar HP/LP filter, crossfader with 4-bar glides, drum level, master compressor and limiter |
-| Sound Designer | 15 instruments (kick, snare, clap, hat, tom, rim, cymbal, perc, bass, 808, lead, pluck, chord, pad, sampler), a drum grid, a piano roll, velocity, swing and macro knobs. Writes plain formula text |
-| Song mode | A clip timeline per layer with a sections lane (click a section to jump), draw, move, Alt-drag to copy, resize. Sketch an arrangement from your decks, export the song as WAV |
+| Sound Designer | 15 instruments (kick, snare, clap, hat, tom, rim, cymbal, perc, bass, 808, lead, pluck, chord, pad, sampler), a drum grid, a piano roll, velocity, swing and macro knobs. Drums come in six feels: punchy, soft, muted, deep, tight, dusty. Writes plain formula text |
+| Pitch & tone | Every layer can be transposed ±24 semitones with fine tune in cents, made darker or thinner, and given softer or harder hits. Transpose renders the same math with time and tempo scaled together, so the rhythm never moves |
+| Song mode | A clip timeline per layer with a sections lane (click a section to jump), draw, move, Alt-drag to copy, resize, fade in and out. Sketch an arrangement from your decks, export the song as WAV |
+| Vocals | 17 vocal sounds (sung notes, chops, phrases, a crowd choir, shouts) from Freesound, all CC0: free for commercial use, no credit needed. They load as sampler layers you can play from the piano roll. Sources in [public/vocals/CREDITS.md](public/vocals/CREDITS.md) |
 | Songs | 27 arranged songs in four categories, a lo-fi generator, structure previews you can click into |
 | Your sounds | Drop audio files on a deck or record from the microphone. Samples are stored in IndexedDB and played with `smp(slot, t)` |
 | Hum it | Hum a melody; pitch detection turns it into notes in the piano roll |
@@ -230,4 +232,4 @@ Issues and pull requests are welcome. New songs, sound effects and instruments a
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The vocal recordings in `public/vocals` are CC0 (public domain), see [their credits](public/vocals/CREDITS.md).
