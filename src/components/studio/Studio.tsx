@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { projectFromSong, songById } from "@/lib/songs";
 import { engine } from "@/lib/audio/engine";
 import { sampleBank, syncSamples } from "@/lib/audio/samples";
 import { gsap, useGSAP } from "@/lib/gsap";
@@ -15,14 +16,31 @@ import { MixerBar } from "./MixerBar";
 import { TopBar } from "./TopBar";
 import { Visualizer3D } from "./Visualizer3D";
 
+/** Save at once, so a second mount (React dev mode) restores the same set. */
+function persistNow() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(useStudio.getState().project));
+  } catch {
+    /* storage full or blocked */
+  }
+}
+
 /** Keeps the audio engine and local storage in step with the store. */
 function useEngineBridge() {
   useEffect(() => {
     // 1. restore: shared link beats saved session beats the demo
     const hash = location.hash.match(/#s=([\w-]+)/);
     const shared = hash ? decodeProject(hash[1]) : null;
-    if (shared) {
+    const songId = new URLSearchParams(location.search).get("song");
+    const song = songId ? songById(songId) : undefined;
+    if (song) {
+      useStudio.getState().loadProject(projectFromSong(song));
+      persistNow();
+      history.replaceState(null, "", location.pathname);
+      useStudio.getState().notify(`Loaded ${song.name}. Press Space to play.`);
+    } else if (shared) {
       useStudio.getState().loadProject(shared);
+      persistNow();
       history.replaceState(null, "", location.pathname);
       useStudio.getState().notify("Loaded a shared set. Press Space to play.");
     } else {

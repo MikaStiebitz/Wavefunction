@@ -11,7 +11,7 @@
  *                                                                                         ├→ master → comp → out
  */
 import { compile } from "../math/parser";
-import { clipActive, type Deck, type DeckId, type Layer, type Project } from "../project";
+import { clipActive, isDrumLayer, type Deck, type DeckId, type Layer, type Project } from "../project";
 import { renderer } from "./renderer";
 import { sampleBank } from "./samples";
 
@@ -112,9 +112,9 @@ function applyDeck(nodes: DeckNodes, deck: Deck, xfade: number, ctx: BaseAudioCo
   set(nodes.xfade.gain, xfade);
 }
 
-function layerGainValue(layer: Layer, anySolo: boolean) {
+function layerGainValue(layer: Layer, anySolo: boolean, drums = 1) {
   const audible = anySolo ? layer.solo && !layer.mute : !layer.mute;
-  return audible ? layer.volume * layer.volume : 0;
+  return audible ? layer.volume * layer.volume * (isDrumLayer(layer) ? drums : 1) : 0;
 }
 
 export function paramValues(layer: Layer): Record<string, number> {
@@ -275,7 +275,7 @@ class Engine {
           }
         }
         if (ctx && rt.gain && rt.pan) {
-          rt.gain.gain.setTargetAtTime(layerGainValue(layer, soloA), ctx.currentTime, 0.015);
+          rt.gain.gain.setTargetAtTime(layerGainValue(layer, soloA, project.drums ?? 1), ctx.currentTime, 0.015);
           rt.pan.pan.setTargetAtTime(layer.pan, ctx.currentTime, 0.02);
         }
         this.maybeRender(rt, layer, project.bpm);
@@ -589,7 +589,7 @@ class Engine {
         src.buffer = buf;
         src.loop = true;
         const g = ctx.createGain();
-        const level = layerGainValue(layer, soloA);
+        const level = layerGainValue(layer, soloA, project.drums ?? 1);
         if (song) {
           g.gain.setValueAtTime(0, 0);
           for (let b = 0; b < song.bars; b++) {
@@ -683,6 +683,36 @@ class Engine {
     return true;
   }
   private mixToken = 0;
+
+  /** Play a rendered buffer (song previews). Returns the context time that sample 0 lines up with. */
+  async auditionBuffer(data: Float32Array, sr: number, offsetSec = 0, onEnd?: () => void): Promise<number> {
+    const ctx = this.ensureContext();
+    await ctx.resume();
+    this.stopAudition();
+    const buf = ctx.createBuffer(1, data.length, sr);
+    buf.copyToChannel(data as Float32Array<ArrayBuffer>, 0);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.85;
+    src.connect(gain).connect(this.master!);
+    const at = ctx.currentTime + 0.03;
+    src.start(at, Math.max(0, Math.min(offsetSec, buf.duration - 0.01)));
+    const entry = { src, gain };
+    src.onended = () => {
+      if (this.audition === entry) {
+        this.audition = null;
+        onEnd?.();
+      }
+    };
+    this.audition = entry;
+    this.auditionStart = at - offsetSec;
+    return this.auditionStart;
+  }
+
+  now() {
+    return this.ctx?.currentTime ?? 0;
+  }
 
   stopAudition() {
     if (!this.audition || !this.ctx) return;

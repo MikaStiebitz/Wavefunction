@@ -34,6 +34,7 @@ interface StudioState {
   setBpm: (bpm: number) => void;
   setCrossfader: (x: number) => void;
   setMaster: (v: number) => void;
+  setDrums: (v: number) => void;
   updateDeck: (deck: DeckId, patch: Partial<Omit<Deck, "id" | "layers">>) => void;
   setEq: (deck: DeckId, band: keyof Deck["eq"], v: number) => void;
 
@@ -177,6 +178,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   setBpm: (bpm) => set((s) => ({ project: { ...s.project, bpm: Math.round(clamp(bpm, 60, 200)) } })),
   setCrossfader: (x) => set((s) => ({ project: { ...s.project, crossfader: clamp(x, 0, 1) } })),
   setMaster: (v) => set((s) => ({ project: { ...s.project, master: clamp(v, 0, 1) } })),
+  setDrums: (v) => set((s) => ({ project: { ...s.project, drums: clamp(v, 0, 1.5) } })),
   updateDeck: (deck, patch) =>
     set((s) => ({
       project: { ...s.project, decks: { ...s.project.decks, [deck]: { ...s.project.decks[deck], ...patch } } },
@@ -366,7 +368,8 @@ export const useStudio = create<StudioState>((set, get) => ({
     set((s) => {
       const song = s.project.song ?? emptySong(bars);
       const clips = Object.fromEntries(Object.entries(song.clips).map(([k, v]) => [k, tidyClips(v.filter((c) => c.start < bars), bars)]));
-      return { project: { ...s.project, song: { bars, clips } } };
+      const sections = song.sections?.filter((x) => x.start < bars).map((x) => ({ ...x, bars: Math.min(x.bars, bars - x.start) }));
+      return { project: { ...s.project, song: { bars, clips, sections } } };
     }),
   setClips: (layerId, clips) =>
     set((s) => {

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { engine } from "@/lib/audio/engine";
 import { DND_LAYER, handleDrop, isOurDrag } from "@/lib/dnd";
 import { useFrame } from "@/lib/hooks";
+import { sectionTone, TONE_COLOR } from "../songs/SongStructure";
 import { layerColor, SONG_LENGTHS, type Clip, type DeckId, type Layer } from "@/lib/project";
 import { useStudio } from "@/store/studio";
 import { Button, Segmented } from "../ui/primitives";
@@ -160,7 +161,7 @@ export function Arrangement() {
           label="Song length in bars"
           size="sm"
           value={bars}
-          options={SONG_LENGTHS.map((b) => ({ value: b, label: `${b}`, title: `${b} bars` }))}
+          options={[...new Set<number>([...SONG_LENGTHS, bars])].sort((x, y) => x - y).map((b) => ({ value: b, label: `${b}`, title: `${b} bars` }))}
           onChange={setSongBars}
         />
         <span className="text-[12px] text-ink-3">bars</span>
@@ -198,8 +199,35 @@ export function Arrangement() {
 
       <div ref={lane} className="scroll-thin relative max-h-[420px] overflow-auto">
         <div style={{ width: LABEL_W + trackW }} className="relative min-w-full">
-          {/* ruler */}
-          <div className="sticky top-0 z-[2] flex h-7 border-b border-line-soft bg-panel">
+          {/* sections + ruler */}
+          <div className="sticky top-0 z-[2] border-b border-line-soft bg-panel">
+          {!!song?.sections?.length && (
+            <div className="flex h-7 border-b border-line-soft/60">
+              <div style={{ width: LABEL_W }} className="sticky left-0 z-[1] flex shrink-0 items-center bg-panel px-3 text-[11px] font-medium text-ink-3">
+                Sections
+              </div>
+              <div className="relative" style={{ width: trackW }}>
+                {song.sections.map((sec) => (
+                  <button
+                    key={sec.name}
+                    type="button"
+                    onClick={() => engine.seek(sec.start)}
+                    title={`Jump to ${sec.name} (bar ${sec.start + 1})`}
+                    className="absolute inset-y-1 flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 text-[11.5px] font-medium text-ink-2 transition-colors hover:text-ink"
+                    style={{
+                      left: sec.start * cell + 1,
+                      width: sec.bars * cell - 2,
+                      background: `color-mix(in oklab, ${TONE_COLOR[sectionTone(sec.kind)]} 16%, transparent)`,
+                    }}
+                  >
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: TONE_COLOR[sectionTone(sec.kind)] }} />
+                    <span className="truncate">{sec.name.replace(/(\D)(\d)$/, "$1 $2")}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="flex h-7">
             <div style={{ width: LABEL_W }} className="sticky left-0 z-[1] shrink-0 bg-panel" />
             <div
               className="relative cursor-pointer"
@@ -217,6 +245,7 @@ export function Arrangement() {
                 </span>
               ))}
             </div>
+          </div>
           </div>
 
           {rows.map((l) => {

@@ -1,28 +1,31 @@
 "use client";
 
-import { FolderOpen, Play, Search, Square, X } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
-import { engine } from "@/lib/audio/engine";
-import { dropLayers, projectFromSong, SONGS, type SongPreset } from "@/lib/songs";
-import { layerColor } from "@/lib/project";
+import { Coffee, Dices, Disc3, FolderOpen, Gamepad2, Headphones, Search, X } from "lucide-react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { songPlayer, useSongPlayer } from "@/lib/audio/songPlayer";
+import { generateLofi } from "@/lib/lofi";
+import { projectFromSong, SONG_CATEGORIES, SONGS, songSeconds, type SongCategory, type SongPreset } from "@/lib/songs";
 import { useStudio } from "@/store/studio";
-import { Button } from "../ui/primitives";
+import { formatLength, SongPlayButton, SongStructure } from "../songs/SongStructure";
+import { Button, Segmented } from "../ui/primitives";
 import { useDialog } from "./Dialogs";
 
-const GENRES = ["All", ...Array.from(new Set(SONGS.map((s) => s.genre)))];
+const ICONS: Record<SongCategory, ReactNode> = {
+  Club: <Disc3 size={16} />,
+  Game: <Gamepad2 size={16} />,
+  "Lo-fi": <Coffee size={16} />,
+  Background: <Headphones size={16} />,
+};
 
 /** Complete songs to preview, open and remix. */
 export function SongsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const loadProject = useStudio((s) => s.loadProject);
-  const notify = useStudio((s) => s.notify);
-  const [genre, setGenre] = useState("All");
+  const [cat, setCat] = useState<SongCategory | "All">("All");
   const [query, setQuery] = useState("");
-  const [playing, setPlaying] = useState<string | null>(null);
-  const [loading, setLoading] = useState<string | null>(null);
+  const [made, setMade] = useState<SongPreset[]>([]);
+  const player = useSongPlayer();
 
   const close = useCallback(() => {
-    engine.stopAudition();
-    setPlaying(null);
+    songPlayer.stop();
     onClose();
   }, [onClose]);
   const ref = useDialog(open, close);
@@ -30,34 +33,15 @@ export function SongsDialog({ open, onClose }: { open: boolean; onClose: () => v
   const q = query.trim().toLowerCase();
   const list = useMemo(
     () =>
-      SONGS.filter((s) => (genre === "All" || s.genre === genre) && (!q || `${s.name} ${s.genre} ${s.blurb}`.toLowerCase().includes(q))),
-    [genre, q],
+      SONGS.filter(
+        (s) => (cat === "All" || s.category === cat) && (!q || `${s.name} ${s.genre} ${s.blurb} ${s.mood.join(" ")}`.toLowerCase().includes(q)),
+      ),
+    [cat, q],
   );
 
-  const preview = async (s: SongPreset) => {
-    if (playing === s.id) {
-      engine.stopAudition();
-      setPlaying(null);
-      return;
-    }
-    setLoading(s.id);
-    setPlaying(s.id);
-    const p = projectFromSong(s);
-    const layers = dropLayers(p).map((l) => ({
-      formula: l.formula,
-      bars: l.bars,
-      volume: l.volume,
-      params: Object.fromEntries(Object.entries(l.params).map(([k, v]) => [k, v.value])),
-    }));
-    const ok = await engine.auditionMix(layers, s.bpm, 4);
-    setLoading(null);
-    if (!ok) setPlaying((cur) => (cur === s.id ? null : cur));
-  };
-
   const openSong = (s: SongPreset) => {
-    const before = useStudio.getState().project;
-    engine.stopAudition();
-    setPlaying(null);
+    const { project: before, loadProject, notify } = useStudio.getState();
+    songPlayer.stop();
     loadProject(projectFromSong(s));
     onClose();
     notify(`Opened ${s.name}. Press play, then change anything.`, {
@@ -69,104 +53,161 @@ export function SongsDialog({ open, onClose }: { open: boolean; onClose: () => v
     });
   };
 
+  const tabs: { id: SongCategory | "All"; label: string; blurb: string; icon: ReactNode }[] = [
+    { id: "All", label: "All songs", blurb: "Everything, loud to quiet", icon: <span className="num text-[12px] font-semibold">{SONGS.length}</span> },
+    ...SONG_CATEGORIES.map((c) => ({ id: c.id, label: c.id, blurb: c.blurb, icon: ICONS[c.id] })),
+  ];
+
   return (
     <dialog
       ref={ref}
       aria-labelledby="songs-title"
-      className="m-auto h-[min(720px,90dvh)] w-[min(920px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-line bg-panel p-0 text-ink open:flex"
+      className="m-auto h-[min(760px,92dvh)] w-[min(1040px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-line bg-panel p-0 text-ink open:flex"
       onClick={(e) => e.target === ref.current && close()}
     >
       <header className="flex flex-wrap items-center gap-3 border-b border-line-soft px-5 py-3.5">
-        <div>
+        <div className="min-w-0">
           <h2 id="songs-title" className="text-[17px] font-semibold">
             Songs
           </h2>
-          <p className="text-[12.5px] text-ink-3">{SONGS.length} complete tracks. Preview the drop, open one, then pull it apart.</p>
+          <p className="text-[12.5px] text-ink-3">Full tracks with intros, builds, drops and breakdowns. Click any part of a song to hear it.</p>
         </div>
-        <label className="relative ml-auto min-w-[180px] flex-1 sm:max-w-[260px]">
+        <label className="relative ml-auto min-w-[160px] flex-1 sm:max-w-[240px]">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search songs"
+            placeholder="Search: dark, 8-bit, calm…"
             aria-label="Search songs"
             className="h-9 w-full rounded-lg border border-line-soft bg-bg-2 pl-8 pr-2 text-[13.5px] text-ink placeholder:text-ink-3 focus:border-signal focus:outline-none"
           />
         </label>
+        <div className="flex items-center gap-2" title="Turn the drums down in previews. In the studio, the Drums knob next to Master does the same.">
+          <span className="text-[12px] text-ink-3">Drums</span>
+          <Segmented<number>
+            label="Drum level in previews"
+            size="sm"
+            value={player.drums}
+            options={[
+              { value: 1, label: "Full" },
+              { value: 0.5, label: "Soft" },
+              { value: 0, label: "Off" },
+            ]}
+            onChange={(v) => songPlayer.setDrums(v)}
+          />
+        </div>
         <Button size="sm" onClick={close} aria-label="Close">
           <X size={17} />
         </Button>
       </header>
 
-      <nav aria-label="Genres" className="scroll-thin flex gap-1 overflow-x-auto border-b border-line-soft px-4 py-2">
-        {GENRES.map((g) => (
-          <button
-            key={g}
-            type="button"
-            aria-pressed={genre === g}
-            onClick={() => setGenre(g)}
-            className={`h-8 shrink-0 cursor-pointer rounded-full px-3.5 text-[13px] font-medium transition-colors ${
-              genre === g ? "bg-ink text-bg" : "text-ink-2 hover:bg-panel-hi hover:text-ink"
-            }`}
-          >
-            {g}
-          </button>
-        ))}
-      </nav>
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <nav aria-label="Categories" className="scroll-thin flex shrink-0 gap-1 overflow-x-auto border-b border-line-soft p-2 md:w-56 md:flex-col md:border-b-0 md:border-r md:p-3">
+          {tabs.map((t) => {
+            const on = cat === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setCat(t.id)}
+                className={`flex shrink-0 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors ${
+                  on ? "bg-panel-hi text-ink" : "text-ink-2 hover:bg-panel-hi/60 hover:text-ink"
+                }`}
+              >
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-md ${on ? "bg-signal-fill text-white" : "bg-bg-2 text-ink-2"}`}>{t.icon}</span>
+                <span className="min-w-0">
+                  <span className="block text-[13.5px] font-medium">{t.label}</span>
+                  <span className="hidden text-[11.5px] leading-tight text-ink-3 md:block">{t.blurb}</span>
+                </span>
+              </button>
+            );
+          })}
+          <div className="mt-auto hidden px-3 pt-4 text-[11.5px] leading-relaxed text-ink-3 md:block">
+            <Legend />
+          </div>
+        </nav>
 
-      <ul className="scroll-thin grid min-h-0 flex-1 auto-rows-min gap-2 overflow-y-auto p-3 sm:grid-cols-2">
-        {list.map((s) => {
-          const on = playing === s.id;
-          return (
-            <li
-              key={s.id}
-              className={`flex flex-col gap-3 rounded-xl border p-3.5 transition-colors ${on ? "border-signal bg-signal-dim/25" : "border-line-soft bg-bg-2/50 hover:border-line"}`}
-            >
-              <div className="flex items-start gap-3">
-                <button
-                  type="button"
-                  onClick={() => void preview(s)}
-                  aria-label={on ? `Stop ${s.name}` : `Preview ${s.name}`}
-                  className={`grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-full transition-colors ${
-                    on ? "bg-signal-fill text-white" : "bg-panel-hi text-ink hover:bg-panel-press"
-                  }`}
-                >
-                  {loading === s.id ? (
-                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                  ) : on ? (
-                    <Square size={13} fill="currentColor" />
-                  ) : (
-                    <Play size={16} fill="currentColor" className="translate-x-px" />
-                  )}
-                </button>
+        <ul className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+          {cat === "Lo-fi" && !q && (
+            <li className="border-b border-line-soft bg-bg-2/40 px-4 py-4 sm:px-5">
+              <div className="flex flex-wrap items-center gap-3">
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <span className="text-[15px] font-semibold text-ink">{s.name}</span>
-                    <span className="num text-[12px] text-ink-3">{s.bpm} BPM</span>
-                  </div>
-                  <span className="text-[12px] font-medium text-signal">{s.genre}</span>
-                  <p className="mt-1 text-[13px] leading-snug text-ink-2">{s.blurb}</p>
+                  <p className="text-[15px] font-semibold text-ink">Lo-fi generator</p>
+                  <p className="text-[13px] text-ink-2">
+                    A new track every press: jazzy seventh chords, a soft kit, electric piano, maybe rain. Each one has its own seed, so you can come back to it.
+                  </p>
                 </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="flex flex-1 flex-wrap gap-1" aria-label="Layers">
-                  {s.layers.map((l, i) => (
-                    <span key={l.name} className="inline-flex items-center gap-1 rounded-full bg-panel px-2 py-0.5 text-[11px] text-ink-2">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: layerColor(i % 10) }} />
-                      {l.name}
-                    </span>
-                  ))}
-                </div>
-                <Button size="sm" tone="solid" onClick={() => openSong(s)} title="Replace the current set with this song">
-                  <FolderOpen size={14} /> Open
+                <Button
+                  tone="primary"
+                  onClick={() => {
+                    const s = generateLofi();
+                    setMade((m) => [s, ...m].slice(0, 6));
+                    void songPlayer.play(s, 4);
+                  }}
+                >
+                  <Dices size={16} /> Generate a track
                 </Button>
               </div>
             </li>
-          );
-        })}
-        {!list.length && <li className="col-span-full py-12 text-center text-[13.5px] text-ink-3">No songs match that search.</li>}
-      </ul>
+          )}
+          {cat === "Lo-fi" &&
+            !q &&
+            made.map((s) => <SongRow key={s.id} song={s} onOpen={() => openSong(s)} fresh />)}
+          {list.map((s) => (
+            <SongRow key={s.id} song={s} onOpen={() => openSong(s)} />
+          ))}
+          {!list.length && <li className="py-16 text-center text-[13.5px] text-ink-3">No songs match that search.</li>}
+        </ul>
+      </div>
     </dialog>
+  );
+}
+
+function SongRow({ song, onOpen, fresh = false }: { song: SongPreset; onOpen: () => void; fresh?: boolean }) {
+  return (
+    <li className={`group border-b border-line-soft px-4 py-3.5 transition-colors hover:bg-bg-2/40 sm:px-5 ${fresh ? "bg-signal-dim/10" : ""}`}>
+      <div className="flex items-start gap-3.5">
+        <SongPlayButton song={song} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+            <span className="text-[15px] font-semibold text-ink">{song.name}</span>
+            {fresh && <span className="rounded-full bg-signal-dim px-2 py-0.5 text-[11px] font-medium text-signal">new · seed {song.id.slice(5)}</span>}
+            <span className="text-[12.5px] font-medium text-signal">{song.genre}</span>
+            <span className="num text-[12px] text-ink-3">
+              {song.bpm} BPM · {formatLength(songSeconds(song))} · {song.layers.length} parts
+            </span>
+          </div>
+          <p className="mt-0.5 max-w-[68ch] text-[13px] leading-snug text-ink-2">{song.blurb}</p>
+        </div>
+        <Button size="sm" tone="solid" onClick={onOpen} title="Replace the current set with this song" className="shrink-0">
+          <FolderOpen size={14} /> <span className="hidden sm:inline">Open</span>
+        </Button>
+      </div>
+      <div className="mt-3 sm:pl-[58px]">
+        <SongStructure song={song} />
+      </div>
+    </li>
+  );
+}
+
+function Legend() {
+  const items: [string, string][] = [
+    ["var(--signal)", "Drop, chorus, theme"],
+    ["var(--hot)", "Build-up"],
+    ["oklch(0.74 0.11 300)", "Breakdown"],
+    ["var(--ink-3)", "Intro, outro"],
+  ];
+  return (
+    <>
+      <p className="mb-1.5 text-ink-2">The curve shows how many parts play in each bar.</p>
+      {items.map(([c, l]) => (
+        <span key={l} className="flex items-center gap-2">
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: c }} />
+          {l}
+        </span>
+      ))}
+    </>
   );
 }

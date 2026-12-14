@@ -12,6 +12,8 @@ export function MixerBar() {
   const x = useStudio((s) => s.project.crossfader);
   const bpm = useStudio((s) => s.project.bpm);
   const master = useStudio((s) => s.project.master);
+  const drums = useStudio((s) => s.project.drums ?? 1);
+  const setDrums = useStudio((s) => s.setDrums);
   const setX = useStudio((s) => s.setCrossfader);
   const setMaster = useStudio((s) => s.setMaster);
   const tween = useRef<gsap.core.Tween | null>(null);
@@ -61,7 +63,17 @@ export function MixerBar() {
         </div>
         <span className={`text-[13px] font-semibold transition-colors ${x > 0.5 ? "text-ink" : "text-ink-3"}`}>B</span>
       </div>
-      <div className="ml-auto flex items-center">
+      <div className="ml-auto flex items-center gap-3">
+        <Knob
+          label="Drums"
+          value={drums}
+          min={0}
+          max={1.5}
+          defaultValue={1}
+          size={38}
+          onChange={setDrums}
+          format={(v) => (v < 0.02 ? "off" : `${Math.round(v * 100)}%`)}
+        />
         <Knob label="Master" value={master} min={0} max={1} defaultValue={0.85} size={38} onChange={setMaster} format={(v) => `${Math.round(v * 100)}%`} />
       </div>
     </div>

@@ -48,10 +48,20 @@ export interface Clip {
   len: number;
 }
 
+export interface SongSection {
+  name: string;
+  /** intro, build, drop, break, peak, outro, theme, calm… used for color */
+  kind: string;
+  start: number;
+  bars: number;
+}
+
 export interface Song {
   bars: number;
   /** layer id → clips, sorted by start, never overlapping */
   clips: Record<string, Clip[]>;
+  /** optional named parts, drawn above the timeline */
+  sections?: SongSection[];
 }
 
 export type PlayMode = "loop" | "song";
@@ -67,9 +77,11 @@ export interface Project {
   samples?: SampleRef[];
   song?: Song;
   mode?: PlayMode;
+  /** Level of every drum layer, 0..1.5 (1 = as written). Added later. */
+  drums?: number;
 }
 
-export const SONG_LENGTHS = [16, 32, 64, 128] as const;
+export const SONG_LENGTHS = [16, 32, 64, 96, 128] as const;
 
 export function emptySong(bars = 32): Song {
   return { bars, clips: {} };
@@ -80,6 +92,15 @@ export function clipActive(song: Song | undefined, layerId: string, bar: number)
   const list = song?.clips[layerId];
   if (!list) return false;
   return list.some((c) => bar >= c.start && bar < c.start + c.len);
+}
+
+const DRUM_INSTRUMENTS = new Set(["kick", "snare", "clap", "hat", "tom", "rim", "cymbal", "perc"]);
+const DRUM_NAMES = /kick|snare|clap|hat|tom|rim|crash|cymbal|perc|ride|roll|impact|drum|shaker|conga|brush|tick|boom|break [ab]|fill/i;
+
+/** Drum layers follow the Drums control in the mixer. */
+export function isDrumLayer(l: Pick<Layer, "designer" | "name">) {
+  if (l.designer) return DRUM_INSTRUMENTS.has(l.designer.instrument);
+  return DRUM_NAMES.test(l.name);
 }
 
 export const LAYER_HUES = [230, 190, 150, 118, 88, 55, 22, 340, 300, 265];
