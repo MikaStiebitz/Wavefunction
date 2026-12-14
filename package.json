@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "mcp": "tsx --tsconfig tsconfig.json mcp/server.mts"
+    "mcp": "tsx --tsconfig tsconfig.json mcp/server.mts",
+    "assets": "tsx --tsconfig tsconfig.json scripts/make-assets.mts"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",
@@ -31,6 +32,7 @@
     "@types/three": "^0.187.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
+    "sharp": "^0.35.6",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.16",
     "typescript": "^5"

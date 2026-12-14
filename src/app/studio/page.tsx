@@ -3,7 +3,7 @@ import { Studio } from "@/components/studio/Studio";
 
 export const metadata: Metadata = {
   title: "Studio",
-  description: "Layer math functions into techno. Two decks, a crossfader, and every sound written as a formula.",
+  description: "Make music from math: layer formulas on two decks, arrange full songs, and hear every curve you write.",
 };
 
 export default function StudioPage() {

@@ -308,7 +308,10 @@ export function SfxLab() {
                   <span className="num text-signal">list_sfx_presets</span> every effect and its knobs
                 </li>
                 <li>
-                  <span className="num text-signal">make_music_loop</span> background music from a song
+                  <span className="num text-signal">make_music</span> full songs or seamless loops
+                </li>
+                <li>
+                  <span className="num text-signal">add_sounds_to_game</span> Phaser, Unity, Godot: math, not files
                 </li>
                 <li>
                   <span className="num text-signal">formula_reference</span> the math language

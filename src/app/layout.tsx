@@ -16,13 +16,18 @@ const martian = Martian_Mono({
   display: "swap",
 });
 
+const site =
+  process.env.NEXT_PUBLIC_SITE_URL ??
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000");
+
 export const metadata: Metadata = {
+  metadataBase: new URL(site),
   title: {
     default: "Wavefunction · Equations that drop",
     template: "%s · Wavefunction",
   },
   description:
-    "Wavefunction is a techno studio where every sound is a math function. Layer formulas, mix two decks, and watch the curves move in 3D.",
+    "A music studio in the browser where every sound is a math function. Make club tracks, game soundtracks and sound effects, and watch the curves move in 3D.",
 };
 
 export const viewport: Viewport = {

@@ -4,6 +4,7 @@ import { ArrowRight, Play, Square, Waves } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { engine } from "@/lib/audio/engine";
+import { songPlayer } from "@/lib/audio/songPlayer";
 import { computePeaks } from "@/lib/audio/renderer";
 import { DESIGNER_DEFAULTS, designerFormula } from "@/lib/designer";
 import { gsap, ScrollTrigger, SplitText, useGSAP } from "@/lib/gsap";
@@ -13,6 +14,7 @@ import { layerColor } from "@/lib/project";
 import { Logo } from "../Logo";
 import { Knob } from "../ui/Knob";
 import { Tex } from "../ui/primitives";
+import { McpSection, SongShowcase, UseCases } from "./Showcase";
 import { Surface3D } from "./Surface3D";
 
 const SPECIMENS = [
@@ -107,6 +109,19 @@ export function Landing() {
 
   useEffect(() => () => engine.stopAudition(), []);
 
+  // a song preview takes over the speakers: clear formula play state
+  useEffect(
+    () =>
+      songPlayer.subscribe(() => {
+        const st = songPlayer.snapshot();
+        if (st.id || st.loading) {
+          setPlaying(null);
+          setSurface(false);
+        }
+      }),
+    [],
+  );
+
   const toggle = async (id: string, formula: string, bars: number) => {
     if (playing === id) {
       engine.stopAudition();
@@ -114,6 +129,7 @@ export function Landing() {
       return;
     }
     setSurface(false);
+    songPlayer.stop();
     setPlaying(id);
     const ok = await engine.auditionFormula(formula, BPM, bars);
     if (!ok) setPlaying(null);
@@ -171,8 +187,8 @@ export function Landing() {
             Equations that drop.
           </h1>
           <p className="hero-fade mt-6 max-w-[46ch] text-[clamp(1.05rem,1.6vw,1.25rem)] leading-relaxed text-ink-2">
-            Wavefunction is a techno studio where every sound is a math function. Program a beat with knobs, read the formula it
-            writes, then bend the math until the room moves.
+            A music studio where every sound is a math function. Club tracks, game themes, ambient beds and sound effects:
+            turn knobs, read the formula they write, then bend the math.
           </p>
           <div className="hero-fade pointer-events-auto mt-9 flex flex-wrap items-center gap-3">
             <Link
@@ -258,38 +274,14 @@ export function Landing() {
       {/* ---------------- knobs → math ---------------- */}
       <KnobsToMath playing={playing} toggle={toggle} />
 
-      {/* ---------------- decks ---------------- */}
-      <section className="mx-auto max-w-[1240px] px-5 py-24 sm:px-8">
-        <div className="reveal grid gap-12 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <h2 className="text-[clamp(2rem,4.4vw,3.25rem)] font-bold leading-[1.02] tracking-[-0.03em]">
-            Two decks, one crossfader, as many formulas as you can think of.
-          </h2>
-          <dl className="grid gap-7 text-[15.5px] leading-relaxed">
-            <div>
-              <dt className="font-semibold text-ink">Layer it</dt>
-              <dd className="text-ink-2">
-                Stack up to eight formulas per deck. Loops of one, two or four bars all lock to the same downbeat.
-              </dd>
-            </div>
-            <div>
-              <dt className="font-semibold text-ink">Mix it</dt>
-              <dd className="text-ink-2">
-                Three-band EQ with kills, a sweepable filter, mute and solo, and a crossfader that glides over four bars.
-              </dd>
-            </div>
-            <div>
-              <dt className="font-semibold text-ink">See it</dt>
-              <dd className="text-ink-2">
-                Every layer floats in 3D as a cloud of particles that lights up where the music is playing.
-              </dd>
-            </div>
-            <div>
-              <dt className="font-semibold text-ink">Keep it</dt>
-              <dd className="text-ink-2">Record your set, bounce a WAV, or share a link that rebuilds the exact set.</dd>
-            </div>
-          </dl>
-        </div>
-      </section>
+      {/* ---------------- songs ---------------- */}
+      <SongShowcase />
+
+      {/* ---------------- what you can make ---------------- */}
+      <UseCases />
+
+      {/* ---------------- MCP ---------------- */}
+      <McpSection />
 
       {/* ---------------- final CTA ---------------- */}
       <section className="relative mx-auto max-w-[1240px] px-5 pb-28 pt-10 sm:px-8">
@@ -297,7 +289,7 @@ export function Landing() {
           <div>
             <Tex latex={"\\lim_{t \\to 4\\,\\text{a.m.}} y(t) = \\text{drop}"} className="tex-glow text-[20px] sm:text-[26px]" />
             <p className="mt-4 max-w-[44ch] text-[17px] leading-relaxed text-ink-2">
-              The demo set is already loaded. Press space, pull the crossfader, and open any layer to see what it is made of.
+              A demo set is already loaded. Press space, pull the crossfader, or open the Songs browser and pick one to take apart.
             </p>
           </div>
           <Link
@@ -308,7 +300,7 @@ export function Landing() {
           </Link>
         </div>
         <footer className="mt-24 flex flex-wrap justify-between gap-4 text-[13px] text-ink-3">
-          <span>Wavefunction · math you can hear</span>
+          <span>Wavefunction · math you can hear · open source (MIT)</span>
           <span>Built with Web Audio, Three.js and GSAP. Best with headphones.</span>
         </footer>
       </section>
