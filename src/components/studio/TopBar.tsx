@@ -1,27 +1,30 @@
 "use client";
 
-import { CircleHelp, Circle, Download, Link2, Play, Square } from "lucide-react";
+import { CircleHelp, Circle, Disc3, Download, Gamepad2, Link2, Play, Square } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { engine } from "@/lib/audio/engine";
 import { gsap } from "@/lib/gsap";
 import { useFrame, useTransport } from "@/lib/hooks";
 import { encodeProject, useStudio } from "@/store/studio";
-import { Button } from "../ui/primitives";
+import { Button, Segmented } from "../ui/primitives";
 import { Logo } from "../Logo";
 
-export function TopBar({ onHelp }: { onHelp: () => void }) {
+export function TopBar({ onHelp, onSongs }: { onHelp: () => void; onSongs: () => void }) {
   const transport = useTransport();
   const playing = (transport & 1) === 1;
   const recording = (transport & 2) === 2;
   const notify = useStudio((s) => s.notify);
+  const mode = useStudio((s) => s.project.mode ?? "loop");
+  const setMode = useStudio((s) => s.setMode);
   const [exporting, setExporting] = useState(false);
 
   const share = async () => {
     const url = `${location.origin}/studio#s=${encodeProject(useStudio.getState().project)}`;
     try {
       await navigator.clipboard.writeText(url);
-      notify("Link copied. Anyone who opens it hears this exact set.");
+      const hasSamples = (useStudio.getState().project.samples?.length ?? 0) > 0;
+      notify(hasSamples ? "Link copied. Your recorded and uploaded samples stay in this browser and aren't in the link." : "Link copied. Anyone who opens it hears this exact set.");
     } catch {
       window.prompt("Copy this link", url);
     }
@@ -30,8 +33,9 @@ export function TopBar({ onHelp }: { onHelp: () => void }) {
   const exportWav = async () => {
     setExporting(true);
     try {
-      await engine.exportWav(useStudio.getState().project);
-      notify("Exported 8 bars as WAV.");
+      const p = useStudio.getState().project;
+      await engine.exportWav(p);
+      notify(p.mode === "song" && p.song ? `Exported the whole song (${p.song.bars} bars) as WAV.` : "Exported 8 bars as WAV.");
     } catch {
       notify("Export failed. Press play once, then try again.");
     } finally {
@@ -40,7 +44,7 @@ export function TopBar({ onHelp }: { onHelp: () => void }) {
   };
 
   return (
-    <header className="sticky top-0 z-[var(--z-sticky)] flex h-14 items-center gap-2 border-b border-line-soft bg-bg/90 px-3 backdrop-blur-md sm:gap-3 sm:px-4">
+    <header className="sticky top-0 z-[var(--z-sticky)] flex min-h-14 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line-soft bg-bg/90 px-3 py-2 backdrop-blur-md sm:h-14 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0">
       <Link href="/" className="flex items-center gap-2 rounded-md pr-1" aria-label="Wavefunction home">
         <Logo className="h-7 w-7" />
         <span className="hidden text-[15px] font-semibold tracking-[-0.01em] md:inline">Wavefunction</span>
@@ -62,6 +66,29 @@ export function TopBar({ onHelp }: { onHelp: () => void }) {
 
       <BpmControl />
       <Position />
+      <Segmented<"loop" | "song">
+        label="Play mode"
+        size="sm"
+        value={mode}
+        options={[
+          { value: "loop", label: "Loop", title: "Every unmuted layer loops forever" },
+          { value: "song", label: "Song", title: "Layers play where the arrangement has clips" },
+        ]}
+        onChange={(m) => setMode(m)}
+      />
+      <Button size="sm" onClick={onSongs} title="Browse complete songs you can play and remix">
+        <Disc3 size={15} />
+        <span className="hidden xl:inline">Songs</span>
+      </Button>
+      <Link
+        href="/sfx"
+        aria-label="SFX Lab: sound effects for games and apps"
+        title="Make one-shot sound effects for games and apps"
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-ink-2 transition-colors hover:bg-panel-hi hover:text-ink"
+      >
+        <Gamepad2 size={15} />
+        <span className="hidden xl:inline">SFX</span>
+      </Link>
 
       <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
         <MasterMeter />
@@ -76,7 +103,7 @@ export function TopBar({ onHelp }: { onHelp: () => void }) {
           <Circle size={12} fill="currentColor" className={recording ? "animate-pulse text-hot" : "text-hot"} />
           <span className="hidden lg:inline">{recording ? "Stop rec" : "Record"}</span>
         </Button>
-        <Button size="sm" onClick={exportWav} disabled={exporting} title="Export 8 bars of the current mix as WAV">
+        <Button size="sm" onClick={exportWav} disabled={exporting} title={mode === "song" ? "Export the whole song as WAV" : "Export 8 bars of the current mix as WAV"}>
           <Download size={15} />
           <span className="hidden lg:inline">{exporting ? "Rendering…" : "WAV"}</span>
         </Button>
@@ -169,7 +196,7 @@ function Position() {
   const leds = useRef<(HTMLSpanElement | null)[]>([]);
   const last = useRef(-1);
   useFrame(() => {
-    const b = engine.beat();
+    const b = engine.songOn() ? engine.songPosition() * 4 : engine.beat();
     const bar = Math.floor(b / 4) + 1;
     const beat = Math.floor(b % 4) + 1;
     const step = Math.floor((b * 4) % 4) + 1;

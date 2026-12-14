@@ -33,6 +33,29 @@ export interface Deck {
   layers: Layer[];
 }
 
+/** A sound the user uploaded or recorded. The audio itself lives in IndexedDB. */
+export interface SampleRef {
+  id: string;
+  /** Number used in formulas: smp(slot, t). Stable once assigned. */
+  slot: number;
+  name: string;
+  duration: number;
+}
+
+/** A stretch of bars in which a layer plays (song mode). */
+export interface Clip {
+  start: number;
+  len: number;
+}
+
+export interface Song {
+  bars: number;
+  /** layer id → clips, sorted by start, never overlapping */
+  clips: Record<string, Clip[]>;
+}
+
+export type PlayMode = "loop" | "song";
+
 export interface Project {
   version: 1;
   name: string;
@@ -40,6 +63,23 @@ export interface Project {
   crossfader: number;
   master: number;
   decks: Record<DeckId, Deck>;
+  /** Added later; missing in older saved sets. */
+  samples?: SampleRef[];
+  song?: Song;
+  mode?: PlayMode;
+}
+
+export const SONG_LENGTHS = [16, 32, 64, 128] as const;
+
+export function emptySong(bars = 32): Song {
+  return { bars, clips: {} };
+}
+
+/** Is the layer playing in this song bar? */
+export function clipActive(song: Song | undefined, layerId: string, bar: number) {
+  const list = song?.clips[layerId];
+  if (!list) return false;
+  return list.some((c) => bar >= c.start && bar < c.start + c.len);
 }
 
 export const LAYER_HUES = [230, 190, 150, 118, 88, 55, 22, 340, 300, 265];

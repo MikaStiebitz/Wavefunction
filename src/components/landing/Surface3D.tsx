@@ -7,6 +7,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { engine } from "@/lib/audio/engine";
+import { SurfaceSynth } from "@/lib/audio/surfaceSynth";
 import { gsap } from "@/lib/gsap";
 import { Tex } from "../ui/primitives";
 
@@ -16,6 +17,17 @@ export const SURFACES = [
   { name: "Saddle", latex: "z = (x^2 - y^2)\\,\\sin(0.6t)" },
   { name: "Warp", latex: "z = \\sin\\!\\big(6x + 2\\sin(4y + t)\\big)" },
 ];
+
+/** The same surfaces as the shader, for the instrument to read. */
+function surfaceAt(i: number, x: number, y: number, t: number) {
+  const r = Math.hypot(x, y);
+  if (i < 0.5) return (Math.sin(r * 7 - t * 2.2) / (1 + r * 2.5)) * 1.5;
+  if (i < 1.5) return Math.sin(x * 5 + t) * Math.cos(y * 5 - t * 0.7) * 0.5;
+  if (i < 2.5) return (x * x - y * y) * 0.9 * Math.sin(t * 0.6);
+  return Math.sin(x * 6 + Math.sin(y * 4 + t) * 2) * 0.42;
+}
+
+const NOTE_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 
 const vert = /* glsl */ `
 uniform float uTime;
@@ -69,9 +81,24 @@ void main() {
 }
 `;
 
-export function Surface3D({ className = "" }: { className?: string }) {
+export function Surface3D({ className = "", play = false }: { className?: string; play?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
+  const synth = useRef<SurfaceSynth | null>(null);
+  const readout = useRef<HTMLSpanElement>(null);
+
+  // the instrument lives while play is on
+  useEffect(() => {
+    if (!play) return;
+    engine.stopAudition();
+    const s = new SurfaceSynth(engine.context());
+    s.start();
+    synth.current = s;
+    return () => {
+      synth.current = null;
+      s.stop();
+    };
+  }, [play]);
 
   useEffect(() => {
     const el = host.current;
@@ -166,12 +193,15 @@ export function Surface3D({ className = "" }: { className?: string }) {
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const hit = new THREE.Vector3();
     let mouseTarget = 0;
+    const pointer = { x: 0, y: 0 };
     const onMove = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
       ray.setFromCamera(ndc, camera);
       if (ray.ray.intersectPlane(plane, hit)) {
-        uniforms.uMouse.value.set(hit.x / 7.2, hit.z / 4.2);
+        pointer.x = Math.max(-1, Math.min(1, hit.x / 7.2));
+        pointer.y = Math.max(-1, Math.min(1, hit.z / 4.2));
+        uniforms.uMouse.value.set(pointer.x, pointer.y);
         mouseTarget = 1;
       }
     };
@@ -206,14 +236,27 @@ export function Surface3D({ className = "" }: { className?: string }) {
     const clock = new THREE.Clock();
     let raf = 0;
     let pulse = 0;
+    let frame = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
       if (!visible || document.hidden) return;
       const t = reduced ? 2 : clock.getElapsedTime();
       uniforms.uTime.value = t;
+      const live = synth.current;
+      if (live) {
+        // the instrument reads the very function being drawn
+        const h = (1 - uniforms.uMorph.value) * surfaceAt(uniforms.uA.value, pointer.x, pointer.y, t) + uniforms.uMorph.value * surfaceAt(uniforms.uB.value, pointer.x, pointer.y, t);
+        live.update({ x: pointer.x, y: pointer.y, h });
+        mouseTarget = Math.max(mouseTarget, 0.6);
+        frame++;
+        if (readout.current && frame % 6 === 0) {
+          const st = live.state;
+          readout.current.textContent = `${NOTE_NAMES[st.note % 12]}${Math.floor(st.note / 12) - 1} · f = ${st.freq.toFixed(0)} Hz · I = ${st.index.toFixed(2)} · d = ${st.decay.toFixed(1)}`;
+        }
+      }
       uniforms.uMouseAmp.value += (mouseTarget - uniforms.uMouseAmp.value) * 0.05;
       mouseTarget *= 0.985;
-      const lvl = engine.ctx && engine.ctx.state === "running" ? engine.level() : 0;
+      const lvl = live ? live.level() : engine.ctx && engine.ctx.state === "running" ? engine.level() : 0;
       pulse += (lvl - pulse) * 0.3;
       uniforms.uPulse.value = pulse;
       bloom.strength = 0.8 + pulse * 0.9;
@@ -242,10 +285,18 @@ export function Surface3D({ className = "" }: { className?: string }) {
     <div className={className}>
       <div ref={host} className="absolute inset-0" />
       <div className="pointer-events-none absolute bottom-6 right-5 z-[2] text-right sm:bottom-10 sm:right-10" aria-live="off">
-        <div className="text-[12px] font-medium text-ink-3">This surface, right now</div>
+        <div className="text-[12px] font-medium text-ink-3">{play ? "You are playing this surface" : "This surface, right now"}</div>
         <div key={active} className="surface-tex tex-glow mt-1 text-ink">
           <Tex latex={SURFACES[active].latex} display={false} className="text-[17px] sm:text-[20px]" />
         </div>
+        {play && (
+          <div className="mt-2 text-ink-2">
+            <Tex latex={"y = \\sin\\big(2\\pi f t + I \\sin(4\\pi f t)\\big)\\, e^{-d\\, t_s}"} display={false} className="text-[14px]" />
+            <span ref={readout} className="num mt-1 block text-[12px] text-signal">
+              Move over the surface
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -16,7 +16,7 @@ export interface Preset {
 }
 
 const d = (i: Instrument, patch: Partial<DesignerConfig> = {}): DesignerConfig => ({
-  ...DESIGNER_DEFAULTS[i],
+  ...structuredClone(DESIGNER_DEFAULTS[i]),
   ...patch,
   steps: patch.steps ?? [...DESIGNER_DEFAULTS[i].steps],
 });
@@ -27,7 +27,13 @@ export const PRESETS: Preset[] = [
   { id: "clap", name: "Clap", group: "Drums", blurb: "Noise bursts from a modulo envelope", designer: d("clap") },
   { id: "hat", name: "Off-beat hat", group: "Drums", blurb: "Differenced noise = brighter hiss", designer: d("hat") },
   { id: "perc", name: "FM perc", group: "Drums", blurb: "Metallic FM with an irrational ratio", designer: d("perc") },
+  { id: "tom", name: "Low tom", group: "Drums", blurb: "Pitched sine that falls a fifth", designer: d("tom") },
+  { id: "rim", name: "Rim shot", group: "Drums", blurb: "Very short FM click", designer: d("rim") },
+  { id: "cymbal", name: "Crash", group: "Drums", blurb: "Square-wave ring modulation over hiss", designer: d("cymbal") },
+  { id: "ride", name: "Ride", group: "Drums", blurb: "The crash, shorter, on every beat", designer: d("cymbal", { steps: [0, null, null, null, 0, null, null, null, 0, null, null, null, 0, null, null, null], rate: 16, decay: 9, level: 0.18, vel: [1, 1, 1, 1, 0.7, 1, 1, 1, 1, 1, 1, 1, 0.7, 1, 1, 1] }) },
   { id: "bass", name: "Rolling bass", group: "Bass & Lead", blurb: "FM bass, ducked by the kick", designer: d("bass") },
+  { id: "sub", name: "808 sub", group: "Bass & Lead", blurb: "Long sine with a slow pitch fall and drive", designer: d("sub") },
+  { id: "pluck", name: "Pluck", group: "Bass & Lead", blurb: "Saw with a fast decay", designer: d("pluck") },
   { id: "lead", name: "Arp lead", group: "Bass & Lead", blurb: "Minor arpeggio, two-operator FM", designer: d("lead") },
   {
     id: "acid",
@@ -40,6 +46,7 @@ y = 0.34·sin(2π·f·ts + (2 + 3·snoise(x/2))·e^(-14ts)·sin(4π·f·ts))·e^
     bars: 1,
   },
   { id: "pad", name: "Minor pad", group: "Atmosphere", blurb: "Three triangles, four chords, slow swell", designer: d("pad") },
+  { id: "chord", name: "Chord stab", group: "Atmosphere", blurb: "Minor triad of saws on the off-beats", designer: d("chord") },
   {
     id: "stabs",
     name: "Piecewise stabs",
@@ -138,6 +145,11 @@ export function layerFromPreset(p: Preset, hue: number): Layer {
     solo: false,
     designer: p.designer ? { ...p.designer, steps: [...p.designer.steps] } : null,
   };
+}
+
+/** The formula a preset starts with. */
+export function presetFormula(p: Preset) {
+  return p.designer ? designerFormula(p.designer) : p.formula!;
 }
 
 export function presetById(id: string) {

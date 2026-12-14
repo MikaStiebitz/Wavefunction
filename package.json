@@ -6,10 +6,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "mcp": "tsx --tsconfig tsconfig.json mcp/server.mts"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "gsap": "^3.15.1",
     "katex": "^0.19.1",
     "lucide-react": "^1.91.0",
@@ -17,6 +19,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "^0.187.0",
+    "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
@@ -29,6 +32,7 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }

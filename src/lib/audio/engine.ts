@@ -11,8 +11,9 @@
  *                                                                                         ├→ master → comp → out
  */
 import { compile } from "../math/parser";
-import type { Deck, DeckId, Layer, Project } from "../project";
+import { clipActive, type Deck, type DeckId, type Layer, type Project } from "../project";
 import { renderer } from "./renderer";
+import { sampleBank } from "./samples";
 
 export const SAMPLE_RATE = 48000;
 
@@ -139,6 +140,8 @@ interface LayerRuntime {
   data: Float32Array | null;
   buffer: AudioBuffer | null;
   gain: GainNode | null;
+  /** song-mode gate: 1 inside a clip, 0 outside */
+  song: GainNode | null;
   pan: StereoPannerNode | null;
   src: AudioBufferSourceNode | null;
   srcGain: GainNode | null;
@@ -163,6 +166,10 @@ class Engine {
   recording = false;
   private startTime = 0;
   bpm = 124;
+  private scheduler: ReturnType<typeof setInterval> | null = null;
+  /** last song bar whose clip gates were scheduled */
+  private scheduledBar = -1;
+  private duckNode: GainNode | null = null;
 
   /* ---------- lifecycle ---------- */
 
@@ -188,7 +195,8 @@ class Engine {
     this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.78;
     this.recDest = ctx.createMediaStreamDestination();
-    this.master.connect(this.comp).connect(limiter);
+    this.duckNode = ctx.createGain();
+    this.master.connect(this.duckNode).connect(this.comp).connect(limiter);
     limiter.connect(this.analyser);
     limiter.connect(ctx.destination);
     limiter.connect(this.recDest);
@@ -197,6 +205,13 @@ class Engine {
     });
     // Build nodes for layers that were rendered before audio was unlocked.
     if (this.project) this.sync(this.project);
+    return ctx;
+  }
+
+  /** The engine's AudioContext, created on first use (needs a user gesture to make sound). */
+  context() {
+    const ctx = this.ensureContext();
+    void ctx.resume();
     return ctx;
   }
 
@@ -238,14 +253,22 @@ class Engine {
         if (!rt) {
           rt = {
             id: layer.id, deck: deckId, key: null, pendingKey: null, error: null,
-            data: null, buffer: null, gain: null, pan: null, src: null, srcGain: null,
+            data: null, buffer: null, gain: null, song: null, pan: null, src: null, srcGain: null,
           };
           this.layers.set(layer.id, rt);
         }
+        if (ctx && rt.gain && rt.deck !== deckId) {
+          // the layer moved to the other deck
+          rt.pan!.disconnect();
+          rt.pan!.connect(this.decks[deckId]!.input);
+          rt.deck = deckId;
+        }
         if (ctx && !rt.gain) {
           rt.gain = ctx.createGain();
+          rt.song = ctx.createGain();
           rt.pan = ctx.createStereoPanner();
-          rt.gain.connect(rt.pan).connect(this.decks[deckId]!.input);
+          rt.gain.connect(rt.song).connect(rt.pan).connect(this.decks[deckId]!.input);
+          rt.deck = deckId;
           if (rt.data && !rt.buffer) {
             rt.buffer = this.toBuffer(rt.data);
             if (this.playing) this.swapSource(rt);
@@ -262,6 +285,7 @@ class Engine {
     for (const [id, rt] of this.layers) {
       if (!seen.has(id)) this.disposeLayer(rt);
     }
+    this.refreshSongGates();
   }
 
   private maybeRender(rt: LayerRuntime, layer: Layer, bpm: number) {
@@ -269,7 +293,8 @@ class Engine {
     if (!compiled.ok) return; // keep playing the last good version
     const params = paramValues(layer);
     const length = layer.bars * barSamples(bpm);
-    const key = `${compiled.code}|${JSON.stringify(params)}|${length}|${bpm}`;
+    const usesSamples = compiled.code.includes("H.smp");
+    const key = `${compiled.code}|${JSON.stringify(params)}|${length}|${bpm}${usesSamples ? `|s${sampleBank.version}` : ""}`;
     if (key === rt.key || key === rt.pendingKey) return;
     rt.pendingKey = key;
     renderer().request(rt.id, { code: compiled.code, params, bpm, sr: SAMPLE_RATE, length }, (res) => {
@@ -337,6 +362,7 @@ class Engine {
     rt.src?.disconnect();
     rt.srcGain?.disconnect();
     rt.gain?.disconnect();
+    rt.song?.disconnect();
     rt.pan?.disconnect();
     this.layers.delete(rt.id);
     waveBus.set(rt.id, null);
@@ -348,20 +374,117 @@ class Engine {
 
   /* ---------- transport ---------- */
 
-  async play() {
+  /** Start playback. In song mode `fromBar` picks the bar to start at. */
+  async play(fromBar = 0) {
     const ctx = this.ensureContext();
     await ctx.resume();
     if (this.playing) return;
-    this.startTime = ctx.currentTime + 0.08;
+    const barDur = 240 / this.bpm;
+    const at = ctx.currentTime + 0.08;
+    // startTime is the (possibly past) moment bar 0 would have started
+    this.startTime = at - fromBar * barDur;
     this.playing = true;
+    this.scheduledBar = -1;
+    this.refreshSongGates(at);
     for (const rt of this.layers.values()) {
       if (rt.buffer && rt.gain) {
         rt.src = null;
         rt.srcGain = null;
-        this.swapSource(rt, this.startTime);
+        this.swapSource(rt, at);
       }
     }
+    this.scheduler = setInterval(() => this.scheduleSong(), 40);
     this.emit();
+  }
+
+  /** Jump to a song bar (restarts playback there if playing). */
+  seek(bar: number) {
+    if (!this.playing) {
+      this.pendingStartBar = bar;
+      this.emit();
+      return;
+    }
+    this.stop();
+    void this.play(bar);
+  }
+  /** Bar the next play() starts from in song mode. */
+  pendingStartBar = 0;
+
+  /* ---------- song mode ---------- */
+
+  songOn() {
+    return this.project?.mode === "song" && !!this.project.song;
+  }
+
+  /** Bar index inside the song at context time t. */
+  private songBarAt(t: number) {
+    const song = this.project?.song;
+    if (!song) return 0;
+    const bar = Math.floor((t - this.startTime) / (240 / this.bpm) + 1e-6);
+    return ((bar % song.bars) + song.bars) % song.bars;
+  }
+
+  /** Current song bar for the UI (latency compensated). */
+  songPosition() {
+    const song = this.project?.song;
+    if (!song) return 0;
+    if (!this.playing) return this.pendingStartBar;
+    return (this.beat() / 4) % song.bars;
+  }
+
+  /** Set every layer's song gate for "now", then let the scheduler take over. */
+  private refreshSongGates(at?: number) {
+    const ctx = this.ctx;
+    if (!ctx || !this.project) return;
+    const t = at ?? ctx.currentTime;
+    const on = this.songOn();
+    const bar = this.playing ? this.songBarAt(t) : this.pendingStartBar;
+    for (const rt of this.layers.values()) {
+      if (!rt.song) continue;
+      const v = !on || clipActive(this.project.song, rt.id, bar) ? 1 : 0;
+      rt.song.gain.cancelScheduledValues(t);
+      rt.song.gain.setTargetAtTime(v, t, 0.008);
+    }
+    this.scheduledBar = this.playing ? Math.floor((t - this.startTime) / (240 / this.bpm)) : -1;
+  }
+
+  /** Lookahead scheduler: set clip gates exactly on upcoming bar lines. */
+  private scheduleSong() {
+    const ctx = this.ctx;
+    if (!ctx || !this.playing || !this.project) return;
+    const barDur = 240 / this.bpm;
+    const horizon = ctx.currentTime + 0.25;
+    const song = this.project.song;
+    const on = this.songOn();
+    let next = this.scheduledBar + 1;
+    while (this.startTime + next * barDur < horizon) {
+      const when = this.startTime + next * barDur;
+      if (when >= ctx.currentTime && song) {
+        const bar = ((next % song.bars) + song.bars) % song.bars;
+        for (const rt of this.layers.values()) {
+          if (!rt.song) continue;
+          const v = !on || clipActive(song, rt.id, bar) ? 1 : 0;
+          rt.song.gain.setTargetAtTime(v, when - 0.004, 0.004);
+        }
+      }
+      this.scheduledBar = next;
+      next += 1;
+    }
+  }
+
+  /** Lower the mix (e.g. while humming into the mic). 1 = normal. */
+  duck(level: number) {
+    if (!this.ctx || !this.duckNode) return;
+    this.duckNode.gain.setTargetAtTime(level, this.ctx.currentTime, 0.05);
+  }
+
+  /** Context time of the next bar line (or now + small offset when stopped). */
+  nextBarTime() {
+    const ctx = this.ensureContext();
+    if (!this.playing) return ctx.currentTime + 0.05;
+    const barDur = 240 / this.bpm;
+    const n = Math.ceil((ctx.currentTime + 0.05 - this.startTime) / barDur);
+    return this.startTime + n * barDur;
   }
 
   stop() {
@@ -376,13 +499,15 @@ class Engine {
       rt.srcGain = null;
     }
     this.playing = false;
+    if (this.scheduler) clearInterval(this.scheduler);
+    this.scheduler = null;
     if (this.recording) this.stopRecording();
     this.emit();
   }
 
   toggle() {
     if (this.playing) this.stop();
-    else void this.play();
+    else void this.play(this.songOn() ? this.pendingStartBar : 0);
   }
 
   /** Current musical position in beats (latency compensated). */
@@ -434,9 +559,13 @@ class Engine {
     this.emit();
   }
 
-  /** Bounce the current mix (all decks, EQ, filter, crossfader) to a WAV file. */
+  /** Bounce the current mix (all decks, EQ, filter, crossfader) to a WAV file.
+   *  In song mode the whole arrangement is rendered. */
   async exportWav(project: Project, bars = 8) {
+    const song = project.mode === "song" && project.song ? project.song : null;
+    if (song) bars = song.bars;
     const len = bars * barSamples(project.bpm);
+    const barDur = 240 / project.bpm;
     const ctx = new OfflineAudioContext(2, len, SAMPLE_RATE);
     const master = ctx.createGain();
     master.gain.value = project.master * 0.9;
@@ -460,7 +589,16 @@ class Engine {
         src.buffer = buf;
         src.loop = true;
         const g = ctx.createGain();
-        g.gain.value = layerGainValue(layer, soloA);
+        const level = layerGainValue(layer, soloA);
+        if (song) {
+          g.gain.setValueAtTime(0, 0);
+          for (let b = 0; b < song.bars; b++) {
+            const v = clipActive(song, layer.id, b) ? level : 0;
+            g.gain.setTargetAtTime(v, Math.max(0, b * barDur - 0.004), 0.004);
+          }
+        } else {
+          g.gain.value = level;
+        }
         const p = ctx.createStereoPanner();
         p.pan.value = layer.pan;
         src.connect(g).connect(p).connect(nodes.input);
@@ -473,14 +611,14 @@ class Engine {
 
   /* ---------- audition (landing page) ---------- */
 
-  async auditionFormula(formula: string, bpm = 124, bars = 2): Promise<Float32Array | null> {
+  async auditionFormula(formula: string, bpm = 124, bars = 2, params: Record<string, number> = {}): Promise<Float32Array | null> {
     const compiled = compile(formula);
     if (!compiled.ok) return null;
     const ctx = this.ensureContext();
     await ctx.resume();
     const length = bars * barSamples(bpm);
     const data = await new Promise<Float32Array | null>((resolve) =>
-      renderer().request("__audition", { code: compiled.code, params: {}, bpm, sr: SAMPLE_RATE, length }, (r) =>
+      renderer().request("__audition", { code: compiled.code, params, bpm, sr: SAMPLE_RATE, length }, (r) =>
         resolve(r.data ?? null),
       ),
     );
@@ -498,6 +636,53 @@ class Engine {
     return data;
   }
   auditionStart = 0;
+
+  /** Render several formulas, mix them and loop the result (song previews). */
+  async auditionMix(
+    layers: { formula: string; bars: number; volume: number; params: Record<string, number> }[],
+    bpm: number,
+    bars = 4,
+  ): Promise<boolean> {
+    const ctx = this.ensureContext();
+    await ctx.resume();
+    const length = bars * barSamples(bpm);
+    const mix = new Float32Array(length);
+    const token = ++this.mixToken;
+    const parts = await Promise.all(
+      layers.map((l, i) => {
+        const compiled = compile(l.formula);
+        if (!compiled.ok) return Promise.resolve(null);
+        const len = Math.min(length, l.bars * barSamples(bpm));
+        return new Promise<{ data: Float32Array; vol: number } | null>((resolve) =>
+          renderer().request(`__mix${i}`, { code: compiled.code, params: l.params, bpm, sr: SAMPLE_RATE, length: len }, (r) =>
+            resolve(r.data ? { data: r.data, vol: l.volume } : null),
+          ),
+        );
+      }),
+    );
+    if (token !== this.mixToken) return false;
+    for (const part of parts) {
+      if (!part) continue;
+      const { data, vol } = part;
+      const g = vol * vol;
+      for (let i = 0; i < length; i++) mix[i] += data[i % data.length] * g;
+    }
+    let peak = 0;
+    for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(mix[i]));
+    if (peak > 0.95) for (let i = 0; i < length; i++) mix[i] = Math.tanh(mix[i] / peak) * 0.9;
+    this.stopAudition();
+    const src = ctx.createBufferSource();
+    src.buffer = this.toBuffer(mix);
+    src.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.8;
+    src.connect(gain).connect(this.master!);
+    src.start();
+    this.audition = { src, gain };
+    this.auditionStart = ctx.currentTime;
+    return true;
+  }
+  private mixToken = 0;
 
   stopAudition() {
     if (!this.audition || !this.ctx) return;

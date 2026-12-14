@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Play, Square } from "lucide-react";
+import { ArrowRight, Play, Square, Waves } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { engine } from "@/lib/audio/engine";
@@ -103,6 +103,7 @@ function MiniPlot({ formula, bars, color, className = "" }: { formula: string; b
 export function Landing() {
   const root = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState<string | null>(null);
+  const [surface, setSurface] = useState(false);
 
   useEffect(() => () => engine.stopAudition(), []);
 
@@ -112,6 +113,7 @@ export function Landing() {
       setPlaying(null);
       return;
     }
+    setSurface(false);
     setPlaying(id);
     const ok = await engine.auditionFormula(formula, BPM, bars);
     if (!ok) setPlaying(null);
@@ -149,7 +151,7 @@ export function Landing() {
     <div ref={root} className="relative overflow-x-clip">
       {/* ---------------- hero ---------------- */}
       <section className="relative flex min-h-[100svh] flex-col">
-        <Surface3D className="absolute inset-0" />
+        <Surface3D className="absolute inset-0" play={surface} />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-b from-transparent to-bg" />
         <nav className="relative z-[var(--z-sticky)] mx-auto flex w-full max-w-[1240px] items-center justify-between px-5 py-5 sm:px-8">
           <Link href="/" className="flex items-center gap-2.5" aria-label="Wavefunction home">
@@ -187,8 +189,25 @@ export function Landing() {
               {playing === "hero" ? <Square size={14} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
               {playing === "hero" ? "Stop" : "Hear a formula"}
             </button>
+            <button
+              type="button"
+              aria-pressed={surface}
+              onClick={() => {
+                if (playing) {
+                  engine.stopAudition();
+                  setPlaying(null);
+                }
+                setSurface((v) => !v);
+              }}
+              className={`inline-flex h-12 cursor-pointer items-center gap-2 rounded-full border px-5 text-[15px] font-medium backdrop-blur transition-colors ${
+                surface ? "border-signal bg-signal-dim/60 text-ink" : "border-line bg-bg/50 text-ink hover:border-signal"
+              }`}
+            >
+              {surface ? <Square size={14} fill="currentColor" /> : <Waves size={16} />}
+              {surface ? "Stop playing" : "Play the surface"}
+            </button>
           </div>
-          <p className="hero-fade mt-4 text-[13px] text-ink-3">Runs in your browser. No account, no uploads. Move your mouse over the surface.</p>
+          <p className="hero-fade mt-4 text-[13px] text-ink-3">Runs in your browser. No account, no uploads. Press “Play the surface”, then move across it: left to right picks the note, the height of the wave under you shapes the tone.</p>
         </div>
       </section>
 

@@ -19,6 +19,7 @@ const WORKER_SRC = `
 ${HELPERS_SRC}
 const fns = new Map();
 self.onmessage = (e) => {
+  if (e.data.type === "samples") { __setSamples(e.data.bank); return; }
   const { id, code, params, bpm, sr, length } = e.data;
   try {
     let fn = fns.get(code);
@@ -43,6 +44,13 @@ class RenderService {
   private url: string | null = null;
   private queue = new Map<string, { job: RenderJob; cb: Callback }>();
   private busy: { id: string; cb: Callback; timer: ReturnType<typeof setTimeout> } | null = null;
+  private bank: Record<number, Float32Array> = {};
+
+  /** Replace the sample bank used by smp(). Data is copied into the worker. */
+  setSamples(bank: Record<number, Float32Array>) {
+    this.bank = bank;
+    this.worker?.postMessage({ type: "samples", bank });
+  }
 
   private spawn() {
     if (!this.url) {
@@ -58,6 +66,7 @@ class RenderService {
       this.pump();
     };
     this.worker = w;
+    if (Object.keys(this.bank).length) w.postMessage({ type: "samples", bank: this.bank });
   }
 
   request(layerId: string, job: RenderJob, cb: Callback) {

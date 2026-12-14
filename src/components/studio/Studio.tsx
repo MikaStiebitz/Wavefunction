@@ -2,11 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { engine } from "@/lib/audio/engine";
+import { sampleBank, syncSamples } from "@/lib/audio/samples";
 import { gsap, useGSAP } from "@/lib/gsap";
 import { useMounted } from "@/lib/hooks";
 import { decodeProject, isProject, STORAGE_KEY, useStudio } from "@/store/studio";
 import { DeckPanel } from "./Deck";
+import { Arrangement } from "./Arrangement";
 import { HelpDialog, LibraryDialog, Toast } from "./Dialogs";
+import { SongsDialog } from "./SongsDialog";
 import { Editor } from "./Editor";
 import { MixerBar } from "./MixerBar";
 import { TopBar } from "./TopBar";
@@ -34,12 +37,15 @@ function useEngineBridge() {
     const first = useStudio.getState().project.decks.A.layers[0];
     if (first) useStudio.getState().select(first.id);
 
-    // 2. sync engine + autosave
+    // 2. sync engine + autosave; samples load from IndexedDB in the background
     engine.sync(useStudio.getState().project);
+    void syncSamples(useStudio.getState().project.samples ?? []);
+    const unsubSamples = sampleBank.subscribe(() => engine.sync(useStudio.getState().project));
     let saveTimer: ReturnType<typeof setTimeout>;
     const unsub = useStudio.subscribe((s, prev) => {
       if (s.project === prev.project) return;
       engine.sync(s.project);
+      if (s.project.samples !== prev.project.samples) void syncSamples(s.project.samples ?? []);
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         try {
@@ -61,6 +67,7 @@ function useEngineBridge() {
     window.addEventListener("keydown", onKey);
     return () => {
       unsub();
+      unsubSamples();
       clearTimeout(saveTimer);
       window.removeEventListener("keydown", onKey);
       engine.stop();
@@ -78,6 +85,9 @@ function StudioInner() {
   useEngineBridge();
   const [help, setHelp] = useState(false);
   const closeHelp = useCallback(() => setHelp(false), []);
+  const [songs, setSongs] = useState(false);
+  const closeSongs = useCallback(() => setSongs(false), []);
+  const mode = useStudio((s) => s.project.mode ?? "loop");
   const stage = useRef<HTMLDivElement>(null);
 
   useGSAP(
@@ -89,7 +99,7 @@ function StudioInner() {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <TopBar onHelp={() => setHelp(true)} />
+      <TopBar onHelp={() => setHelp(true)} onSongs={() => setSongs(true)} />
       <main ref={stage} className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col gap-3 p-3 sm:p-4">
         <h1 className="sr-only">Wavefunction studio</h1>
         <div className="grid gap-3 md:grid-cols-2 xl:h-[min(660px,calc(100dvh-88px))] xl:grid-rows-[minmax(0,1fr)] xl:grid-cols-[minmax(280px,340px)_minmax(0,1fr)_minmax(280px,340px)]">
@@ -113,9 +123,11 @@ function StudioInner() {
             <DeckPanel id="B" />
           </div>
         </div>
+        {mode === "song" && <Arrangement />}
         <Editor />
       </main>
       <LibraryDialog />
+      <SongsDialog open={songs} onClose={closeSongs} />
       <HelpDialog open={help} onClose={closeHelp} />
       <Toast />
     </div>

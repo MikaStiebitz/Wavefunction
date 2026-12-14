@@ -1,8 +1,9 @@
 "use client";
 
-import { Plus } from "lucide-react";
-import { useRef } from "react";
+import { GripVertical, Plus, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { engine } from "@/lib/audio/engine";
+import { DND_LAYER, handleDrop, isOurDrag } from "@/lib/dnd";
 import { gsap, useGSAP } from "@/lib/gsap";
 import { useFrame } from "@/lib/hooks";
 import { layerColor, type DeckId, type Layer } from "@/lib/project";
@@ -26,6 +27,17 @@ export function DeckPanel({ id }: { id: DeckId }) {
   const openLibrary = useStudio((s) => s.openLibrary);
   const list = useRef<HTMLDivElement>(null);
   const known = useRef<Set<string>>(new Set(deck.layers.map((l) => l.id)));
+  /** insertion index while something is dragged over the list */
+  const [dropAt, setDropAt] = useState<number | null>(null);
+
+  const indexAt = (clientY: number) => {
+    const rows = Array.from(list.current?.querySelectorAll<HTMLElement>("[data-layer]") ?? []);
+    const i = rows.findIndex((r) => {
+      const b = r.getBoundingClientRect();
+      return clientY < b.top + b.height / 2;
+    });
+    return i < 0 ? rows.length : i;
+  };
 
   // newly added layers slide in; existing ones stay put
   useGSAP(
@@ -77,13 +89,38 @@ export function DeckPanel({ id }: { id: DeckId }) {
         <span className="num w-8 text-right text-[11px] text-ink-2">{Math.round(deck.volume * 100)}</span>
       </div>
 
-      <div ref={list} className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto border-t border-line-soft p-2 scroll-thin">
-        {deck.layers.map((l) => (
-          <LayerStrip key={l.id} layer={l} bpm={bpm} />
+      <div
+        ref={list}
+        className={`relative flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto border-t p-2 scroll-thin transition-colors ${
+          dropAt !== null ? "border-signal bg-signal-dim/30" : "border-line-soft"
+        }`}
+        onDragOver={(e) => {
+          if (!isOurDrag(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = Array.from(e.dataTransfer.types).includes(DND_LAYER) ? "move" : "copy";
+          const i = indexAt(e.clientY);
+          if (i !== dropAt) setDropAt(i);
+        }}
+        onDragLeave={(e) => {
+          if (!list.current?.contains(e.relatedTarget as Node)) setDropAt(null);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          const i = indexAt(e.clientY);
+          setDropAt(null);
+          void handleDrop(e.dataTransfer, { deck: id, index: i });
+        }}
+      >
+        {deck.layers.map((l, i) => (
+          <div key={l.id} className="relative">
+            {dropAt === i && <DropLine />}
+            <LayerStrip layer={l} bpm={bpm} />
+          </div>
         ))}
+        {dropAt === deck.layers.length && deck.layers.length > 0 && <DropLine last />}
         {deck.layers.length === 0 && (
           <p className="px-3 py-6 text-center text-[13px] text-ink-3">
-            This deck is silent. Add a layer to start a second groove you can fade in.
+            This deck is silent. Add a layer, or drop a sound or an audio file here.
           </p>
         )}
         <button
@@ -99,20 +136,47 @@ export function DeckPanel({ id }: { id: DeckId }) {
   );
 }
 
+function DropLine({ last = false }: { last?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-signal shadow-[0_0_10px_var(--signal)] ${last ? "relative block" : "-top-[4px]"}`}
+    />
+  );
+}
+
 function LayerStrip({ layer, bpm }: { layer: Layer; bpm: number }) {
   const selected = useStudio((s) => s.selectedId === layer.id);
   const select = useStudio((s) => s.select);
   const update = useStudio((s) => s.updateLayer);
+  const remove = useStudio((s) => s.removeLayer);
   const color = layerColor(layer.hue);
   const dim = layer.mute;
+  const row = useRef<HTMLDivElement>(null);
 
   return (
     <div
+      ref={row}
       data-layer={layer.id}
-      className={`group grid grid-cols-[1fr_auto] items-center gap-2 rounded-xl px-2 py-1.5 transition-colors duration-150 ${
+      className={`group grid grid-cols-[auto_1fr_auto] items-center gap-1.5 rounded-xl py-1.5 pl-0.5 pr-2 transition-colors duration-150 ${
         selected ? "bg-panel-hi shadow-[inset_0_0_0_1px_var(--signal)]" : "hover:bg-panel-hi/60"
       }`}
     >
+      <span
+        draggable
+        role="button"
+        tabIndex={-1}
+        aria-label={`Drag ${layer.name} to reorder or move it to the other deck`}
+        title="Drag to reorder, or onto the other deck"
+        onDragStart={(e) => {
+          e.dataTransfer.setData(DND_LAYER, layer.id);
+          e.dataTransfer.effectAllowed = "move";
+          if (row.current) e.dataTransfer.setDragImage(row.current, 20, 20);
+        }}
+        className="grid h-10 w-5 cursor-grab place-items-center rounded-md text-ink-3 opacity-50 transition-opacity hover:text-ink group-hover:opacity-100 active:cursor-grabbing"
+      >
+        <GripVertical size={14} />
+      </span>
       <button
         type="button"
         onClick={() => select(layer.id)}
@@ -131,6 +195,15 @@ function LayerStrip({ layer, bpm }: { layer: Layer; bpm: number }) {
       </button>
       <div className="flex flex-col items-end gap-1">
         <div className="flex gap-1">
+          <button
+            type="button"
+            onClick={() => remove(layer.id)}
+            aria-label={`Remove ${layer.name}`}
+            title="Remove layer"
+            className="grid h-6 w-6 cursor-pointer place-items-center rounded-md text-ink-3 transition-colors hover:bg-hot-dim hover:text-hot"
+          >
+            <X size={13} />
+          </button>
           <ToggleChip on={layer.mute} onClick={() => update(layer.id, { mute: !layer.mute })} label={`Mute ${layer.name}`} activeClass="bg-hot-dim text-hot border border-transparent">
             M
           </ToggleChip>

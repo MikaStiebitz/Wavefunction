@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "wavefunction": {
+      "command": "npm",
+      "args": ["run", "-s", "mcp"]
+    }
+  }
+}

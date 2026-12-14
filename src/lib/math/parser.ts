@@ -785,6 +785,10 @@ export function latex(n: Node): string {
           return `${wrap(a[0], prec(n.args[0]) < 13 || n.args[0].k === "un")}^{${a[1]}}`;
         case "mod":
           return `${wrap(a[0], prec(n.args[0]) < 10)} \\bmod ${wrap(a[1], prec(n.args[1]) < 11)}`;
+        case "smp":
+          return `s_{${a[0]}}\\left(${a[1]}\\right)`;
+        case "smplen":
+          return `\\ell_{${a[0]}}`;
         case "seq":
           return `\\left\\langle ${a.slice(1).join(", ")} \\right\\rangle_{${a[0]}}`;
         default:

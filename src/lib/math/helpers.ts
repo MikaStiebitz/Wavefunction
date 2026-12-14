@@ -39,6 +39,20 @@ function drive(x, k) { if (!(k > 0)) return x; return Math.tanh(k * x) / Math.ta
 function fold(x) { const y = 0.25 * x + 0.25; return 4 * Math.abs(y - Math.round(y)) - 1; }
 function crush(x, bits) { const q = Math.pow(2, bits); return Math.round(x * q) / q; }
 function sgn(x) { return x > 0 ? 1 : x < 0 ? -1 : 0; }
+// Sample bank: slot number → mono Float32Array at 48 kHz. Filled by the app.
+const SAMPLES = [];
+const SMP_SR = 48000;
+function smp(slot, t) {
+  const d = SAMPLES[slot | 0];
+  if (!d || !(t >= 0)) return 0;
+  const x = t * SMP_SR;
+  const i = x | 0;
+  if (i >= d.length - 1) return 0;
+  const f = x - i;
+  return d[i] + (d[i + 1] - d[i]) * f;
+}
+function smplen(slot) { const d = SAMPLES[slot | 0]; return d ? d.length / SMP_SR : 0; }
+function __setSamples(bank) { SAMPLES.length = 0; for (const k in bank) SAMPLES[k] = bank[k]; }
 const HELPERS = {
   sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos,
   atan: Math.atan, atan2: Math.atan2, sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
@@ -46,7 +60,7 @@ const HELPERS = {
   sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, round: Math.round,
   min: Math.min, max: Math.max, pow: Math.pow, hypot: Math.hypot, sign: sgn,
   frac, mod, imod, sine, tri, saw, sqr, noise, snoise, clamp, mix, env, mtof,
-  byte, xor, drive, fold, crush
+  byte, xor, drive, fold, crush, smp, smplen, __setSamples
 };
 `;
 
@@ -94,11 +108,15 @@ export const FUNCTIONS: Record<string, { min: number; max: number; doc: string }
   drive: { min: 2, max: 2, doc: "drive(x, k) saturation" },
   fold: { min: 1, max: 1, doc: "wavefolder" },
   crush: { min: 2, max: 2, doc: "crush(x, bits)" },
+  smp: { min: 2, max: 2, doc: "smp(slot, t): your sample at time t (s)" },
+  smplen: { min: 1, max: 1, doc: "length of a sample in seconds" },
   seq: { min: 2, max: 64, doc: "seq(i, a, b, …) picks by index" },
   sum: { min: 4, max: 4, doc: "sum(k, from, to, expr) = Σ" },
 };
 
-export type HelperTable = Record<string, (...args: number[]) => number>;
+export type HelperTable = Record<string, (...args: number[]) => number> & {
+  __setSamples: (bank: Record<number, Float32Array>) => void;
+};
 
 let cached: HelperTable | null = null;
 /** Main-thread helper table (built from the same source as the worker). */
