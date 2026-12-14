@@ -2,6 +2,14 @@
   "name": "wavefunction",
   "version": "0.1.0",
   "private": true,
+  "homepage": "https://wavefunction-studio.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MikaStiebitz/Wavefunction.git"
+  },
+  "bugs": {
+    "url": "https://github.com/MikaStiebitz/Wavefunction/issues"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",

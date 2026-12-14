@@ -11,7 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="#getting-started"><b>Run it</b></a> ·
+  <a href="https://wavefunction-studio.vercel.app"><b>Open the live studio</b></a> ·
+  <a href="#getting-started">Run it locally</a> ·
   <a href="#songs">Songs</a> ·
   <a href="#sound-effects">Sound effects</a> ·
   <a href="#sounds-for-games-as-math">Games</a> ·
@@ -19,7 +20,7 @@
   <a href="#the-formula-language">Formula language</a>
 </p>
 
-Wavefunction is a music studio in the browser where every sound is a math function. A kick drum is four lines of math. So is a coin pickup, a rain shower or the bass line of a boss fight. Layers sit on two decks, the decks meet at a crossfader, and everything you hear is drawn as a curve: as a formula, as a plot and as a field of 3D particles.
+Wavefunction is a music studio in the browser where every sound is a math function. **[Try it live](https://wavefunction-studio.vercel.app)**, no install needed. A kick drum is four lines of math. So is a coin pickup, a rain shower or the bass line of a boss fight. Layers sit on two decks, the decks meet at a crossfader, and everything you hear is drawn as a curve: as a formula, as a plot and as a field of 3D particles.
 
 You don't need to write math to use it. The **Sound Designer** gives you instruments, a step grid and knobs, and writes a readable formula as you turn them. Open the formula to read it, bend it, or start from scratch.
 
@@ -175,6 +176,8 @@ Any name that isn't a variable or a function becomes a parameter with its own sl
 Requires Node.js 20.9 or newer.
 
 ```bash
+git clone https://github.com/MikaStiebitz/Wavefunction.git
+cd Wavefunction
 npm install
 npm run dev
 ```

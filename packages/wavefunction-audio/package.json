@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "description": "Game sounds and music as math: render Wavefunction formulas at runtime instead of shipping audio files. WebAudio, Phaser, PixiJS, Three.js and any web engine.",
   "license": "MIT",
+  "homepage": "https://wavefunction-studio.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MikaStiebitz/Wavefunction.git",
+    "directory": "packages/wavefunction-audio"
+  },
+  "bugs": {
+    "url": "https://github.com/MikaStiebitz/Wavefunction/issues"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

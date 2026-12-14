@@ -2,8 +2,20 @@
 
 Game sounds and music as math. Ship formulas instead of audio files: the game renders them when it starts, a coin sound takes about 4 ms, a 20-second music loop well under 100 ms.
 
+Design sounds in the [Wavefunction studio](https://wavefunction-studio.vercel.app) (the SFX Lab and the song browser), or let a coding agent do it through the [MCP server](https://github.com/MikaStiebitz/Wavefunction#mcp-server).
+
+### Install
+
+The package is not on npm yet. Two ways to get it:
+
+- **Through the MCP server:** the `add_sounds_to_game` tool copies the runtime into your game (`src/vendor/wavefunction-audio/`) and writes `src/sounds.ts`.
+- **From this repository:**
+
 ```bash
-npm install wavefunction-audio
+git clone https://github.com/MikaStiebitz/Wavefunction.git
+npm --prefix Wavefunction install
+npm --prefix Wavefunction/packages/wavefunction-audio run build
+npm install ./Wavefunction/packages/wavefunction-audio
 ```
 
 ## Phaser
